@@ -42,6 +42,11 @@ plot:                               # one plot per ID: Pareto of all its section
 
 fit:                                # fit of q to measured crack curves (FIT.md): the q at which the cumulated
                                     # Σ A g^q over the stress comes closest to the curve (all IDs in input)
+  target: cracks                   # what q is fitted to:
+                                    #   formula = the curves below (e.g. the trend line from Excel), one q per curve
+                                    #   cracks  = the crack origins in input/cracks directly (the grey steps in the
+                                    #             panel: g at every crack, stress field of the first section of its
+                                    #             ID; only IDs with pore results); the curves below are not used
   g_min: 0.5                        # range of the curves: mean stress (0 %) ...
   g_max: 1.0                        # ... to full stress (100 %); compared only up to the highest stress of the
                                     # stress fields if lower (e.g. 0.98 at the edge of an FEM field): the curve is
@@ -55,6 +60,10 @@ fit:                                # fit of q to measured crack curves (FIT.md)
                                     # NumPy functions (exp, log, sqrt, ...); every curve gets its own q
     - name: example (replace)       # 3t² - 2t³ with t = 2g - 1, in percent
       formula: "y = -1600x^3 + 3600x^2 - 2400x + 500"
+
+output:                             # button "Save plots": the plots as shown (current q and pore stress)
+  plots_dir: output/plots           # per save a folder q<q>_<pore stress>: <ID>.png of every ID + fit.png
+  dpi: 200                          # resolution of the PNGs (100 = as large as on the screen)
 
 geometry:                           # geometry check, standalone: .venv\Scripts\python geometry_main.py (GEOMETRIE.md)
   tolerance_percent: 10             # length, thickness, length/thickness: deviation from the median of the ID above

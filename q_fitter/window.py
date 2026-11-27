@@ -3,16 +3,19 @@ one plot over the full width (Pareto of all its sections + the pictures of all i
 plot height follows from the width (pictures as large as possible, at most max_height_ratio of the
 visible height). Only the plots in view are redrawn when q changes (the others when they are
 scrolled into view). On top (button "Fit q"): the fit of q to the measured crack curves of
-config.yaml fit.curves (FIT.md); "q → fit" puts the slider on the fitted q of the chosen curve."""
+config.yaml fit.curves (FIT.md); "q → fit" puts the slider on the fitted q of the chosen curve.
+"Save plots" writes every plot as shown (current q and pore stress) to output.plots_dir."""
+
+from pathlib import Path
 
 import matplotlib
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from PySide6.QtCore import QPoint, Qt, QTimer
-from PySide6.QtWidgets import (QApplication, QComboBox, QDoubleSpinBox, QHBoxLayout, QLabel, QMainWindow, QPushButton,
-                               QScrollArea, QSizePolicy, QSlider, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QComboBox, QDoubleSpinBox, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
+                               QPushButton, QScrollArea, QSizePolicy, QSlider, QVBoxLayout, QWidget)
 
-from .data import METHODS, RUN
+from .data import METHODS, RUN, resolve
 from .fit import Fitter
 from .fitplot import FitPlot
 from .plot import STYLE, SamplePlot, section_color, section_letter
@@ -37,6 +40,12 @@ class Canvas(FigureCanvasQTAgg):
             self.plot.set_q(q, method)
             self.draw()
         self.drawn = (q, method)
+
+    def save(self, path: Path, q: float, method: str, dpi: float) -> None:
+        """The plot at q and method as PNG (same layout as on the screen, scaled by dpi)."""
+        self.show_q(q, method)
+        with matplotlib.rc_context({**STYLE, "font.size": self.font_size}):
+            self.figure.savefig(path, dpi=dpi)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -63,6 +72,11 @@ class FitCanvas(FigureCanvasQTAgg):
             self.plot.show(fit, q)
             self.draw()
         self.drawn = (id(fit), q)
+
+    def save(self, path: Path, fit, q: float, dpi: float) -> None:
+        self.show_fit(fit, q)
+        with matplotlib.rc_context({**STYLE, "font.size": self.font_size}):
+            self.figure.savefig(path, dpi=dpi)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -97,7 +111,7 @@ class Window(QMainWindow):
         self.show_fit = QPushButton("Fit q")
         self.show_fit.setCheckable(True)
         self.show_fit.setChecked(True)
-        self.show_fit.setToolTip("Fit of q to the measured crack curves (fit.curves in config.yaml, FIT.md)")
+        self.show_fit.setToolTip("Fit of q to the measured crack curves (fit.target / fit.curves in config.yaml, FIT.md)")
         self.curve = QComboBox()
         for curve in self.fitter.curves:
             self.curve.addItem(curve.name)
@@ -106,6 +120,9 @@ class Window(QMainWindow):
         self.to_fit = QPushButton("q → fit")
         self.to_fit.setToolTip("Slider to the fitted q of the curve")
         self.to_fit.setEnabled(bool(self.fitter.curves))
+        self.save_button = QPushButton("Save plots")
+        self.save_button.setToolTip("All plots as shown (current q and pore stress) as PNG to "
+                                    f"{config['output']['plots_dir']} (config.yaml output)")
 
         bar = QHBoxLayout()
         title = QLabel("q")
@@ -123,6 +140,8 @@ class Window(QMainWindow):
         bar.addWidget(self.show_fit)
         bar.addWidget(self.curve)
         bar.addWidget(self.to_fit)
+        bar.addSpacing(24)
+        bar.addWidget(self.save_button)
         top = QWidget()
         top.setLayout(bar)
 
@@ -166,6 +185,9 @@ class Window(QMainWindow):
         self.method.currentIndexChanged.connect(lambda _: self.redraw_visible())
         self.show_fit.toggled.connect(self._toggle_fit)
         self.to_fit.clicked.connect(self._to_fit)
+        self.save_button.clicked.connect(self._save)
+        self.output = config["output"]
+        self.samples = samples
         self.scroll.verticalScrollBar().valueChanged.connect(lambda _: self.timer.start())
         self.jump.activated.connect(lambda i: self.scroll.verticalScrollBar().setValue(
             self.headers[self.jump.itemText(i)].y()))
@@ -214,6 +236,27 @@ class Window(QMainWindow):
         k = self.curve.currentIndex()
         if fit.ok and 0 <= k < len(fit.results):
             self.spin.setValue(round(fit.results[k].q / self.step) * self.step)
+
+    def _save(self) -> None:
+        """Every plot at the current q and pore stress to <plots_dir>/q<q>_<method>/: <ID>.png per
+        ID, fit.png (if there are curves)."""
+        q, method = self.q, self.method.currentData()
+        folder = resolve(self.output["plots_dir"]) / f"q{q:g}_{method}"
+        dpi = float(self.output["dpi"])
+        self._fit_heights()
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            for sample, canvas in zip(self.samples, self.canvases):
+                canvas.save(folder / f"{sample.id}.png", q, method, dpi)
+            if self.fitter.curves:
+                self.fit_canvas.save(folder / "fit.png", self._fit(), q, dpi)
+        except OSError as error:
+            QApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, "Save plots", f"could not write to {folder}:\n{error}")
+            return
+        QApplication.restoreOverrideCursor()
+        QMessageBox.information(self, "Save plots", f"{len(self.canvases)} plots written to\n{folder}")
 
     def _fit_heights(self) -> None:
         """Plot heights from the width of the plots and the visible height (checked before every

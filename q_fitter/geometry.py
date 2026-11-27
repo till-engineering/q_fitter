@@ -27,7 +27,7 @@ import cv2
 import numpy as np
 import pandas as pd
 
-from .data import CRACKS_SHEET, CRACKS_SUFFIX, RESULTS_SUFFIX, _empty, _read, _rows, resolve
+from .data import CRACKS_SUFFIX, RESULTS_SUFFIX, _empty, _read, _rows, read_crack_table, resolve
 
 IMAGES_JSON = "images.json"
 FRAMES_JSON = "frames.json"
@@ -120,7 +120,7 @@ def load_geometry(config: dict) -> list[IdGeometry]:
 
 def _load_fractures(geometry: IdGeometry, path: Path) -> None:
     folder = path.parent
-    table = pd.read_excel(path, sheet_name=CRACKS_SHEET)
+    table = read_crack_table(path)
     placed = table.dropna(subset=["xi", "zeta"])
     geometry.cracks = [CrackPoint(f"C{i + 1}", str(row.image), float(row.xi), float(row.zeta))
                        for i, row in enumerate(placed.itertuples())]

@@ -1,6 +1,6 @@
 """Geometry check (standalone): puts the sample frames of all fracture surfaces (Fatigue_crack_labeler)
-and all sections (Pore_Detection) of every ID side by side in absolute units (µm) and relative
-(xi, zeta), with the deviations and the error of the crack positions – the q fitter works in
+and all sections (Pore_Detection) on top of each other in µm (common origin), per ID and for all IDs,
+with the error of the top and the right edge against the median and the error of the crack positions – the q fitter works in
 relative coordinates, so the geometries of an ID must match. Explanation: GEOMETRIE.md.
 All settings: config.yaml (input, geometry). Start: .venv\Scripts\python geometry_main.py
 """

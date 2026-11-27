@@ -123,8 +123,9 @@ class Sample:
     crack_note: str = ""                    # e.g. cracks without sample frame in the labeler
 
 
-def load_all(config: dict, report=print) -> list[Sample]:
-    """All IDs of input.pores_dir, sorted by ID, with their cracks."""
+def load_all(config: dict, report=print, pictures: bool = True) -> list[Sample]:
+    """All IDs of input.pores_dir, sorted by ID, with their cracks. pictures=False: the sample
+    pictures are not made (faster; for scripts without window)."""
     pores_dir = resolve(config["input"]["pores_dir"])
     cracks = find_cracks(resolve(config["input"]["cracks_dir"]))
     folders = sorted(p for p in pores_dir.iterdir() if p.is_dir() and p.name.endswith(RESULTS_SUFFIX))
@@ -132,7 +133,7 @@ def load_all(config: dict, report=print) -> list[Sample]:
     fields_dir = resolve(config["input"]["stress_fields_dir"])
 
     def one(folder: Path) -> Sample:
-        sample = load_sample(folder, fields_dir, config["plot"])
+        sample = load_sample(folder, fields_dir, config["plot"], pictures)
         if sample.id in cracks:
             sample.crack_file, sample.cracks, sample.crack_note = cracks[sample.id]
         report(f"  {sample.id}: {len(sample.images)} images, {len(sample.cracks)} cracks")
@@ -145,6 +146,19 @@ def load_all(config: dict, report=print) -> list[Sample]:
     return samples
 
 
+def read_crack_table(path: Path) -> pd.DataFrame:
+    """The crack rows of sheet Cracks: only rows with an image name and a crack number. Anything
+    else on the sheet (empty rows, own calculations below the table) is ignored; xi / zeta as
+    numbers (a text there counts as empty)."""
+    table = pd.read_excel(path, sheet_name=CRACKS_SHEET)
+    number = pd.to_numeric(table["crack_no"], errors="coerce")
+    image = table["image"].astype(str).str.strip()
+    table = table[number.notna() & table["image"].notna() & (image != "")].copy()
+    for column in ("xi", "zeta"):
+        table[column] = pd.to_numeric(table[column], errors="coerce")
+    return table
+
+
 def find_cracks(folder: Path) -> dict[str, tuple[Path, list[Crack], str]]:
     """ID -> (file, cracks, note) of every <ID>_cracks.xlsx below the folder (sheet Cracks)."""
     result = {}
@@ -154,7 +168,7 @@ def find_cracks(folder: Path) -> dict[str, tuple[Path, list[Crack], str]]:
         if path.name.startswith("~$"):                  # lock file of an open Excel
             continue
         image_id = path.name[:-len(CRACKS_SUFFIX)]
-        table = pd.read_excel(path, sheet_name=CRACKS_SHEET)
+        table = read_crack_table(path)
         placed = table.dropna(subset=["xi", "zeta"])
         cracks = [Crack(f"C{i + 1}", str(row.image), float(row.xi), float(row.zeta))
                   for i, row in enumerate(placed.itertuples())]
@@ -164,17 +178,17 @@ def find_cracks(folder: Path) -> dict[str, tuple[Path, list[Crack], str]]:
     return result
 
 
-def load_sample(folder: Path, fields_dir: Path, plot: dict) -> Sample:
+def load_sample(folder: Path, fields_dir: Path, plot: dict, pictures: bool = True) -> Sample:
     sample = Sample(folder.name[:-len(RESULTS_SUFFIX)])
     for row in _rows(folder / "images.json"):
         try:
-            sample.images.append(load_image(folder / row["image"], row, fields_dir, plot))
+            sample.images.append(load_image(folder / row["image"], row, fields_dir, plot, pictures))
         except Exception as error:                     # one bad image must not stop the program
             sample.images.append(Image(row["image"], note=f"cannot be read – {type(error).__name__}: {error}"))
     return sample
 
 
-def load_image(folder: Path, row: dict, fields_dir: Path, plot: dict) -> Image:
+def load_image(folder: Path, row: dict, fields_dir: Path, plot: dict, pictures: bool = True) -> Image:
     name = row["image"]
     if _empty(row.get("frame_length_px")):
         return Image(name, note="no sample frame found by Pore_Detection – no stress, no A g^q")
@@ -212,9 +226,11 @@ def load_image(folder: Path, row: dict, fields_dir: Path, plot: dict) -> Image:
     sx, sz = np.bincount(index, weights=x, minlength=n) / count, np.bincount(index, weights=z, minlength=n) / count
     image.pore_xy = np.column_stack([scale * (sx + margin), scale * (thickness + margin - sz)])
 
-    original, source = _picture_source(folder, row, labels)
-    image.picture = _straighten(original, scale, margin, length, thickness, (oy, ox), (xy, xx), (zy, zx))
-    image.info = f"field {stress.key} [{stress.unit}]  ·  picture {source}"
+    image.info = f"field {stress.key} [{stress.unit}]"
+    if pictures:
+        original, source = _picture_source(folder, row, labels)
+        image.picture = _straighten(original, scale, margin, length, thickness, (oy, ox), (xy, xx), (zy, zx))
+        image.info += f"  ·  picture {source}"
     return image
 
 

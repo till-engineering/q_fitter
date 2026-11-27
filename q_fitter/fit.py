@@ -1,8 +1,12 @@
 """Fit of q to measured crack curves (FIT.md).
 
-The curves (config.yaml fit.curves) are the cumulated frequency of the crack origins over the
-relative stress g, from 0 % at fit.g_min (mean stress, 0.5) to 100 % at fit.g_max (full stress, 1),
-entered as formulas in g (e.g. the cubic trend line from Excel).
+The curves are the cumulated frequency of the crack origins over the relative stress g, from 0 % at
+fit.g_min (mean stress, 0.5) to 100 % at fit.g_max (full stress, 1). config.yaml fit.target:
+
+    formula   the curves of fit.curves, entered as formulas in g (e.g. the cubic trend line from Excel)
+    cracks    the crack origins of the input directly: the share of the cracks with g <= grid point
+              (g at the crack: stress field of the first section of its ID; only IDs with pore
+              results, only cracks in [g_min, g_top]) – a step curve, the grey steps of the panel
 
 Compared is only the range in which the stress field exists: up to g_top = min(g_max, highest
 stress of the fields of the sections). Both curves are taken conditional on [g_min, g_top]: the
@@ -33,6 +37,8 @@ from .data import Sample
 from .stress import FORMULA_NAMES
 
 WEIGHTS = ("id", "pore")
+TARGETS = ("formula", "cracks")
+FORMULA, CRACKS = TARGETS
 GOLDEN = (math.sqrt(5) - 1) / 2
 TOLERANCE_Q = 1e-4
 FIELD_SAMPLES = 401             # per axis: highest stress of a field (formula) on this mesh over the frame
@@ -61,6 +67,7 @@ class Curve:
     expression: str             # NumPy expression in g
     values: np.ndarray          # target share 0..1 on the grid
     warning: str = ""           # e.g. not rising everywhere
+    kind: str = FORMULA         # FORMULA (fit.curves) | CRACKS (crack origins of the input)
 
 
 def load_curves(fit: dict, grid: np.ndarray) -> list[Curve]:
@@ -88,6 +95,28 @@ def load_curves(fit: dict, grid: np.ndarray) -> list[Curve]:
             warning = "curve falls in places (cumulated frequency must rise)"
         curves.append(Curve(name, formula, expression, values, warning))
     return curves
+
+
+def crack_stresses(samples: list[Sample], g_min: float, g_top: float) -> np.ndarray:
+    """g at every crack origin of the input (stress field of the first section of its ID), only the
+    cracks in [g_min, g_top]."""
+    values = []
+    for sample in samples:
+        image = next((image for image in sample.images if image.ok), None)
+        if image is None or not sample.cracks:
+            continue
+        g = image.stress.evaluate([c.xi for c in sample.cracks], [c.zeta for c in sample.cracks])
+        values.extend(float(v) for v in np.atleast_1d(g))
+    values = np.array(values)
+    return values[(values >= g_min) & (values <= g_top)]
+
+
+def crack_curve(g: np.ndarray, grid: np.ndarray) -> list[Curve]:
+    """The crack origins as target: share of the cracks with g <= grid point (none: no curve)."""
+    if not len(g):
+        return []
+    values = np.searchsorted(np.sort(g), grid, side="right") / len(g)
+    return [Curve(f"cracks in input (n = {len(g)})", "", "", values, kind=CRACKS)]
 
 
 # ------------------------------------------------------------------------------------ model
@@ -127,7 +156,9 @@ class Fitter:
         fit, q = config["fit"], config["q"]
         if fit["weight"] not in WEIGHTS:
             raise ValueError(f"config.yaml fit.weight: '{fit['weight']}' – allowed: {', '.join(WEIGHTS)}")
-        self.samples, self.weight = samples, fit["weight"]
+        if fit["target"] not in TARGETS:
+            raise ValueError(f"config.yaml fit.target: '{fit['target']}' – allowed: {', '.join(TARGETS)}")
+        self.samples, self.weight, self.target = samples, fit["weight"], fit["target"]
         self.g_min, self.g_max = float(fit["g_min"]), float(fit["g_max"])
         if not 0 < self.g_min < self.g_max:
             raise ValueError("config.yaml fit: 0 < g_min < g_max needed")
@@ -137,7 +168,8 @@ class Fitter:
             raise ValueError(f"the stress fields reach only g = {self.field_max:.3g}, not above "
                              f"config.yaml fit.g_min = {self.g_min:g}")
         self.grid = np.linspace(self.g_min, self.g_top, int(fit["points"]))
-        self.curves = load_curves(fit, self.grid)
+        self.crack_g = crack_stresses(samples, self.g_min, self.g_top)
+        self.curves = load_curves(fit, self.grid) if self.target == FORMULA else crack_curve(self.crack_g, self.grid)
         self.q_scan = np.arange(q["min"], q["max"] + q["step"] / 2, q["step"])
         self._prepared, self._fits = {}, {}
 
@@ -193,7 +225,9 @@ class Fitter:
 
     def _fit(self, method: str) -> Fit:
         if not self.curves:
-            return Fit(method, self.q_scan, np.empty((0, len(self.q_scan))), note="no curves in config.yaml fit.curves")
+            note = ("no curves in config.yaml fit.curves" if self.target == FORMULA
+                    else f"no crack origins in input with g in [{self.g_min:g}, {self.g_top:.3g}]")
+            return Fit(method, self.q_scan, np.empty((0, len(self.q_scan))), note=note)
         if not self._ids(method):
             return Fit(method, self.q_scan, np.empty((0, len(self.q_scan))),
                        note=f"no pores with g in [{self.g_min:g}, {self.g_top:.3g}]")
