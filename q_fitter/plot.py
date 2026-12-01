@@ -2,14 +2,15 @@
 
 left   compact Pareto as an overlay of the Paretos of the sections: x = rank in the section; at
        every rank one bar per section side by side, always in the order A, B, C, … (A = first
-       section); bar = share of the pore in Σ A g^q of ITS section (%), colour = section, inner zone
+       section); bar = share of the pore in Σ A·W(σ) of ITS section (%), colour = section, inner zone
        hatched; one cumulative line per section (second axis)
 right  the straightened sections (outer surface on top) in a grid, as large as the room allows
        (focus on the pictures); in each its top pores are numbered (rank or pore number) and ALL
        cracks of the ID are drawn (cyan rings with a cross at their xi / zeta)
 
 The layout is in screen px and the Pareto margins are measured from the real texts, so nothing is
-cut off at any window size. The pictures are drawn once; set_q() redraws bars, numbers and texts.
+cut off at any window size. The pictures are drawn once; set_parameters() redraws bars, numbers and
+texts.
 """
 
 import math
@@ -21,12 +22,14 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 from matplotlib.transforms import Bbox
 
-from .data import RUN, ZONE_BOUNDARY, Sample
+from .config import RUN
+from .data import ZONE_BOUNDARY, Sample
 
 SECTION_COLORS = ("#0f6d8c", "#d9480f", "#2b8a3e", "#7048e8", "#c2255c", "#e67700", "#1c7ed6", "#495057")
 INNER_HATCH = "////"
 GROUP_WIDTH = 0.82                          # width of the bars of one rank together (1 = no gap)
 CRACK = "#00e5ff"
+CRACK_LABELS_MAX = 20                       # more cracks in an ID: only rings, no labels C1, C2, … (unreadable)
 LABEL, LABEL_TOP = "#ffff00", "#ff1a1a"     # pore numbers: yellow, the red_top largest red
 LABEL_PT = (7.0, 11.0)                      # font size of the smallest / largest contribution
 LEADER_PT = (12, 20, 30)                    # tried lengths of the line from the number to the pore
@@ -66,8 +69,9 @@ class SamplePlot:
         self.share, self.pareto_px = plot["pareto_min_share"], plot["pareto_min_px"]
         self.images = [image for image in sample.images if image.ok]
         if not self.images:
-            figure.text(0.01, 0.5, "no section with stress (reasons above)", va="center",
-                        fontsize="large", color="#868e96")
+            text = ("no section with stress (reasons above)" if sample.pore_results else
+                    "no pore results – the cracks of this ID are used in the fit (σ from the project stress field)")
+            figure.text(0.01, 0.5, text, va="center", fontsize="large", color="#868e96")
             return
         self.bars = figure.add_subplot()
         self.line = self.bars.twinx()
@@ -101,16 +105,18 @@ class SamplePlot:
         for spine in ax.spines.values():
             spine.set_edgecolor(section_color(k))
             spine.set_linewidth(2.0)
+        labelled = len(self.sample.cracks) <= CRACK_LABELS_MAX
         for crack in self.sample.cracks:
             x, y = image.to_picture(crack.xi, crack.zeta)
             # ring with a cross in the middle: the crack origin itself stays visible
             ax.plot(x, y, marker="o", markersize=11, markerfacecolor="none", markeredgecolor=CRACK,
                     markeredgewidth=1.8, zorder=5)
             ax.plot(x, y, marker="+", markersize=6, color=CRACK, markeredgewidth=1.2, zorder=5)
-            ax.annotate(
-                crack.label, (x, y), xytext=(8, 8), textcoords="offset points", color=CRACK,
-                fontsize="medium", fontweight="bold", zorder=5,
-                bbox=dict(boxstyle="round,pad=0.12", facecolor="black", alpha=0.6, linewidth=0))
+            if labelled:
+                ax.annotate(
+                    crack.label, (x, y), xytext=(8, 8), textcoords="offset points", color=CRACK,
+                    fontsize="medium", fontweight="bold", zorder=5,
+                    bbox=dict(boxstyle="round,pad=0.12", facecolor="black", alpha=0.6, linewidth=0))
         ax.set_title(f"{section_letter(k)}   {image.name}", loc="left", fontsize="medium", fontweight="bold",
                      color=section_color(k), pad=4)
         self.infos.append(ax.annotate("", (0.0, 0.0), xycoords="axes fraction", xytext=(0, -3),
@@ -198,15 +204,15 @@ class SamplePlot:
             if _ == 0:
                 _shrink_to(self.bars._left_title, right - pad - 5 * font, renderer)
 
-    # ---------------------------------------------------------------- per q
+    # ---------------------------------------------------------------- per n, m
 
-    def set_q(self, q: float, method: str = RUN) -> None:
+    def set_parameters(self, n: float, m: float, method: str = RUN) -> None:
         """Pareto as an overlay of the Paretos of the sections: at rank r the r-th largest pore of
         every section, bars side by side in the order of the sections (always A first, then B, …);
         share = share of the sum of ITS section, one cumulative line per section."""
         if not self.ok:
             return
-        per_image = [image.contributions(q, method) for image in self.images]
+        per_image = [image.contributions(n, m, method) for image in self.images]
         totals = np.array([w.sum() for w in per_image])
         area = sum(image.sample_area_px2 for image in self.images)
         usable = [len(w) > 0 and np.isfinite(t) and t > 0 for w, t in zip(per_image, totals)]
@@ -224,13 +230,14 @@ class SamplePlot:
                 tops = f"top {five} = {cumulative[five - 1]:.0f} %  ·  top {len(order)} = {cumulative[-1]:.0f} %"
             else:
                 tops = "no pore contributes"
-            info.set_text(f"Φ_q = {total / image.sample_area_px2:.4g}  ·  {len(w)} pores\n{tops}\n"
+            info.set_text(f"Φ = {total / image.sample_area_px2:.4g}  ·  {len(w)} pores\n{tops}\n"
                           f"{image.info}  ·  {used}{differs}")
 
         self.bars.cla()
         self.line.cla()
         methods = sorted({image.method(method) for image in self.images})
-        title = f"q = {q:g}    Φ_q (ID) = {totals.sum() / area:.4g}\n{len(self.images)} sections  ·  {', '.join(methods)}"
+        title = (f"n = {n:.4g}, m = {m:.4g}    Φ (ID) = {totals.sum() / area:.4g}\n"
+                 f"{len(self.images)} sections  ·  {', '.join(methods)}")
         self.bars.set_title(title, loc="left", fontsize="medium", linespacing=1.3)
         ranks = max(len(order) for order in orders)
         if ranks == 0:
@@ -261,7 +268,7 @@ class SamplePlot:
         self._rank_labels(ranks)
         self.bars.set_xlim(-0.5, ranks - 0.5)
         self.bars.set_xlabel("rank in its section (bars: " + ", ".join(section_letter(k) for k in range(n)) + ")")
-        self.bars.set_ylabel("contribution to Σ A g^q of the section (%)")
+        self.bars.set_ylabel("contribution to Σ A·W(σ) of the section (%)")
         self.bars.tick_params(axis="y", which="both", right=False)
         self.bars.tick_params(axis="x", which="both", top=False)
 

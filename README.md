@@ -1,20 +1,27 @@
 # q fitter
 
 Shows for every ID **one plot**: on the left a compact Pareto of the **critical pores** of every
-section of the ID, **overlaid** (contributions A·g^q to Φ_q, as `critical_pores` of Pore_Detection),
-on the right the straightened pictures of **all sections of the ID**, as large as the window
-allows, with **one q slider for all IDs**. All crack origins of the ID from the
-Fatigue_crack_labeler are drawn on every section as cyan rings with a cross (C1, C2, …) at their ξ / ζ.
+section of the ID, **overlaid** (contributions A·W(σ) to Φ), on the right the straightened pictures
+of **all sections of the ID**, as large as the window allows. On top **one control per Weibull
+parameter** (n, m) for all IDs. All crack origins of the ID from the Fatigue_crack_labeler are drawn
+on every section as cyan rings with a cross (C1, C2, …) at their ξ / ζ.
+
+**Model.** A pore part with area w at the relative stress σ (from the stress field) contributes
+
+    w · W(σ),   W(σ) = (1 - exp(-(σ/m)^n)) / (1 - exp(-(1/m)^n))
+
+(Weibull distribution function scaled to W(1) = 1; for large m W = σ^n, the former g^q with q = n).
+n and m are fitted to the measured crack origins ([FIT.md](FIT.md), German).
 
 - Sections are lettered A, B, C, … (colour = section, also the frame of its picture).
 - Pareto: x = rank of the pore **in its own section**. At every rank one bar per section side by
   side, always in the order A, B, C, … (at rank 1 the largest pore of A, of B, of C). A bar is the
-  share of the pore in Σ A g^q of **its** section; inner-zone pores hatched; one cumulative line
+  share of the pore in Σ A·W(σ) of **its** section; inner-zone pores hatched; one cumulative line
   per section.
 - On every picture its `numbered` largest pores are numbered with their rank (= position on the x
   axis; `picture_labels: pore` shows the pore number of Pore_Detection instead); the `red_top` largest (default 5) in red.
-- Pareto title: Φ_q of the ID = Σ A g^q of all sections / Σ sample area of all sections. Below each
-  picture: Φ_q of the section, top 5 / top N share, field, picture source, pore stress method.
+- Pareto title: n, m and Φ of the ID = Σ A·W(σ) of all sections / Σ sample area of all sections.
+  Below each picture: Φ of the section, top 5 / top N share, field, picture source, pore stress method.
 - Layout: the pictures get the room first (grid chosen automatically, at most `max_height_ratio`
   of the visible height), the Pareto takes the rest (at least `pareto_min_px` / `pareto_min_share`).
 
@@ -30,20 +37,45 @@ Fatigue_crack_labeler are drawn on every section as cyan rings with a cross (C1,
 .venv\Scripts\python main.py
 ```
 
-All settings are in `config.yaml` (q limits, step, start value, number of bars, plot size).
+All settings are in `config.yaml` (ranges, start values and fixing of n and m, fit, number of bars,
+plot size).
 
-Layout check without window: `.venv\Scripts\python test_data\render_plots.py [q] [method]` renders
+Tests: `.venv\Scripts\python -m pytest tests` (about 1.5 min; nothing read from `input/`). Besides the
+unit tests, `tests/test_end_to_end.py` writes a synthetic project in the real file formats
+(`tests/synthetic_project.py`: labels.tif, images.json, crack Excel, stress fields, with special cases
+such as missing frames, an ID without pore results, a section with another field) whose cracks are
+drawn from the pores with known n, m, and runs everything on it: loading, the fit (must find n, m
+again), `stability_main.py`, the window with "Save plots" and the geometry check.
+
+Layout check without window: `.venv\Scripts\python test_data\render_plots.py [n] [m] [method]` renders
 every ID at three widths to `test_data/rendered/` and reports cut-off or overlapping parts.
 
-## Fit of q (panel "Fit q", button "q → fit")
+## Fit of n, m (panel "Fit", button "→ fit")
 
-The measured crack curves (cumulated frequency of the crack origins over the relative stress, 0 % at
-the mean stress 0.5 to 100 % at the full stress 1) are entered as formulas in `config.yaml`
-`fit.curves` (e.g. the cubic trend line from Excel: `y = -1600x^3 + 3600x^2 - 2400x + 500`). For
-every curve the q is fitted at which the cumulated Σ A g^q of the pores of all IDs in `input/`
-over the stress comes closest to it (least squares). The panel shows the curves, the model at the
-fitted q and at the q of the slider, and the distance over q. Maths and limits: [FIT.md](FIT.md)
-(German). Check: `.venv\Scripts\python test_data\check_fit.py [method]`.
+The target is the cumulated frequency of the crack origins over the relative stress σ (0 % at the
+mean stress 0.5 to 100 % at the full stress 1): the crack origins in `input/cracks` directly
+(`fit.target: cracks`) or curves entered as formulas in `config.yaml` `fit.curves` (e.g. the cubic
+trend line from Excel: `y = -1600x^3 + 3600x^2 - 2400x + 500`). Fitted is the (n, m) at which the
+cumulated Σ A·W(σ) of the pores over σ comes closest to it (least squares): scan over the ranges in
+`config.yaml` `weibull`, then Nelder-Mead. A parameter can be fixed there (`weibull.m.fixed: 0.8`).
+How the IDs count (`fit.weight`): `none` = all pores of all IDs pooled; `cracks` = the pore curve of
+every ID counts as often as the ID has cracks (its cracks are compared with its own pores, the
+number of sections does not matter). The panel shows the curves, the model at the fitted (n, m)
+and at the controls, and the RMS distance as a map over (n, m) – a long valley means n and m replace
+each other. The fit reports a parameter **at the edge of its range** and one **not determined by the
+data** (e.g. m when W = σ^n fits as well). Maths and limits: [FIT.md](FIT.md) (German).
+
+## Stability and influence (no window)
+
+`.venv\Scripts\python stability_main.py`, settings in `stability.yaml`:
+
+- **runs**: the data is drawn again many times (bootstrap or leaving out a share; by ID, by section
+  or both) and n, m fitted every time → spread / confidence interval of n and m.
+- **influence**: every ID and the `influence.pores` largest pores are left out one by one and n, m
+  fitted again → Paretos of which ID and which pore determine n and m most.
+
+Every fit is the same code as the fit in the window. Writes `output/stability/` (Excel with sheets
+Summary, Runs, Influence IDs, Influence pores, Settings; PNGs).
 
 ## Input (drag the program outputs in)
 
@@ -60,9 +92,13 @@ input/
 
 - The ID connects both: `S001_results` (pores) ↔ `S001_cracks.xlsx` (cracks).
 - Every crack of an ID is drawn on every section of the ID (at the same ξ, ζ).
-- A g^q is computed for any q from `labels.tif`, the sample frame and the stress field, with the
-  `pore_stress` and stress field of the run (images.json) – identical to Pore_Detection
-  (checked: `test_data/check_contributions.py`).
+- **One stress field for the project** (`config.yaml` `input.stress_field`): σ of every pore and every
+  crack. Cracks of an ID without pore results are used in the fit too (shown as "only its cracks").
+  A section whose Pore_Detection run used another field (images.json) is computed with the project
+  field and marked in orange.
+- A·W(σ) is computed for any n, m from `labels.tif`, the sample frame and the project stress field,
+  with the `pore_stress` of the run (images.json); the pore parts and their stresses are
+  identical to Pore_Detection (checked: `test_data/check_contributions.py`).
 - **Pore stress** (switch in the window, start value `stress.pore_stress` in `config.yaml`): how the
   stress of a pore is taken – `run` (as in the Pore_Detection run), `area` (every pixel with its own
   stress), `centroid` (stress at the centroid, per zone), `max` (highest stress, per zone) or `mean`
@@ -71,6 +107,29 @@ input/
 - The sample picture is taken from the original image (path in images.json). If it is not
   found (other computer), a picture is made from the masks of the results (pores dark).
 - Sections without sample frame or without pore_index are listed with the reason.
+
+## Assumptions
+
+What the method assumes without saying (pores cause the cracks, the sections stand for the sample,
+one stress field, comparable samples, …), what follows from it and how to check it:
+[ANNAHMEN.md](ANNAHMEN.md) (German). Read it before drawing conclusions from n and m.
+
+## Code
+
+| file | content |
+|---|---|
+| `q_fitter/config.py` | reading and checking `config.yaml`, parameter ranges |
+| `q_fitter/files.py` | reading the JSON tables and images of the other programs |
+| `q_fitter/data.py` | loading IDs, sections, pore parts (σ per part), cracks |
+| `q_fitter/stress.py` | stress fields (formula or grid) |
+| `q_fitter/model.py` | W(σ) |
+| `q_fitter/curves.py` | target curves (formulas, crack origins) |
+| `q_fitter/pool.py` | data of the fit and the model curve, selections (draws, leaving out) |
+| `q_fitter/fit.py` | the search for n, m – used by window, stability and influence |
+| `q_fitter/stability.py` | draws, runs, influence (leave one out) |
+| `q_fitter/plot.py`, `fitplot.py`, `window.py` | window and its plots |
+| `q_fitter/stabilityplot.py` | plots of the stability analysis |
+| `q_fitter/geometry*.py` | geometry check |
 
 ## Geometry check (standalone)
 
@@ -84,10 +143,7 @@ the Excel. Explanation (German): [GEOMETRIE.md](GEOMETRIE.md). Settings: `geomet
 
 ## Test data
 
-`input/` contains a test run: synthetic images of Pore_Detection (`test_data/source_images/`,
-5 IDs), processed by Pore_Detection (`test_data/run_pore_detection.py`), and crack reports in the
-format of the labeler (`test_data/make_cracks.py`, cracks placed on chosen pores, with the frame and
-outline of a fracture surface that differs on purpose from the sections for the geometry check, S005
-with a frame set by hand; S004 has no crack file). S001–S005 have 2–3 sections each (S004_synth_010 without sample frame); in S002_synth_009
-Pore_Detection found a wrong frame (length 2169 px, origin outside the image), so its picture is
-off. Replace the contents of `input/` with real data.
+`input/` holds synthetic test data, made with `test_data/`: synthetic images (`test_data/source_images/`)
+processed by Pore_Detection (`test_data/run_pore_detection.py`) and crack reports in the format of
+the labeler (`test_data/make_cracks.py`). Fits on them say nothing about real samples. Replace the
+contents of `input/` with real data.

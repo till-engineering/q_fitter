@@ -1,17 +1,15 @@
 """Reads the input: the results of Pore_Detection (<ID>_results folders) and the crack reports of the
 Fatigue_crack_labeler (<ID>_cracks.xlsx), matched by the ID.
 
-Per image everything needed to draw the Pareto of the pore contributions A g^q for ANY q and
-EVERY pore stress method is prepared once: pores.json only holds them for the q_values of the run,
-so they are computed again from labels.tif, the sample frame (images.json) and the stress field –
-for the methods of pore_index exactly as Pore_Detection does it (pores split pixel by pixel at the
-zone boundary):
+Per image the pore parts of EVERY pore stress method are prepared once from labels.tif, the sample
+frame (images.json) and the stress field – for the methods of pore_index exactly as Pore_Detection
+does it (pores split pixel by pixel at the zone boundary):
 
-    contribution of pore i = sum over its parts k of  w_k * g_k^q
-        area      every pixel is a part:  w = 1,          g = stress at the pixel
-        centroid  pore part per zone:     w = part area,  g = stress at the centroid of the part
-        max       pore part per zone:     w = part area,  g = highest stress in the part
-        mean      the whole pore:         w = pore area,  g = mean stress over its pixels
+    contribution of pore i = sum over its parts k of  w_k * W(σ_k)        (W: model.py)
+        area      every pixel is a part:  w = 1,          σ = stress at the pixel
+        centroid  pore part per zone:     w = part area,  σ = stress at the centroid of the part
+        max       pore part per zone:     w = part area,  σ = highest stress in the part
+        mean      the whole pore:         w = pore area,  σ = mean stress over its pixels
                   (only q_fitter, not in Pore_Detection; no split at the zone boundary)
 
 The method is switched in the window ("run" = the pore_stress of the Pore_Detection run).
@@ -21,7 +19,6 @@ The cracks of the labeler (xi, zeta on the fracture surface) are drawn at the sa
 every section of the ID; the Pareto of an ID is taken over the pores of all its sections.
 """
 
-import json
 import math
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -30,33 +27,17 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pandas as pd
-import yaml
 
-from .stress import load_field
+from .config import RUN, resolve
+from .files import is_empty, read_image, read_rows
+from .model import weibull
+from .stress import StressField, load_field
 
-PROJECT_DIR = Path(__file__).resolve().parent.parent
-CONFIG = PROJECT_DIR / "config.yaml"
 RESULTS_SUFFIX = "_results"
 CRACKS_SUFFIX = "_cracks.xlsx"
 CRACKS_SHEET = "Cracks"
 ZONE_BOUNDARY = 0.5         # zeta of the boundary between inner and outer zone (as pore_index)
 PORE_STRESS = ("centroid", "area", "max")      # the methods of pore_index (Pore_Detection)
-METHODS = ("area", "centroid", "max", "mean")   # all methods of q_fitter
-RUN = "run"                                     # the method of the Pore_Detection run (images.json)
-
-
-def load_config() -> dict:
-    with open(CONFIG, encoding="utf-8") as file:
-        config = yaml.safe_load(file)
-    method = config["stress"]["pore_stress"]
-    if method not in (RUN, *METHODS):
-        raise ValueError(f"config.yaml stress.pore_stress: '{method}' – allowed: {', '.join((RUN, *METHODS))}")
-    return config
-
-
-def resolve(path) -> Path:
-    path = Path(path)
-    return path if path.is_absolute() else PROJECT_DIR / path
 
 
 @dataclass
@@ -73,14 +54,14 @@ class Image:
 
     name: str
     note: str = ""
+    warning: str = ""                       # usable, but something to check (e.g. other field in the run)
     info: str = ""                          # stress field, picture source
     run_method: str = ""                    # pore_stress of the Pore_Detection run
-    stress: object = None                   # StressField of the run (g at the crack origins: fit of q)
     pore_ids: np.ndarray = None             # (n,) pore numbers as in Pore_Detection
     pore_xi: np.ndarray = None              # (n,) xi of the pore centroid
     pore_zeta: np.ndarray = None            # (n,) zeta of the pore centroid (zone colour)
     pore_xy: np.ndarray = None              # (n, 2) centroid in picture px
-    # method -> (part_pore, part_weight, part_g): (m,) index of the pore of every part, w, g
+    # method -> (part_pore, part_weight, part_sigma): (k,) index of the pore of every part, w, σ
     parts: dict = field(default_factory=dict)
     sample_area_px2: float = math.nan
     picture: np.ndarray = None              # straightened sample, RGB uint8, outer surface on top
@@ -98,12 +79,10 @@ class Image:
         """The method actually used ("run" -> pore_stress of the run)."""
         return self.run_method if method == RUN else method
 
-    def contributions(self, q: float, method: str = RUN) -> np.ndarray:
-        """A g^q of every pore (px²) with the pore stress method (area, centroid, max, mean or run)."""
-        part_pore, weight, g = self.parts[self.method(method)]
-        with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
-            values = weight * g ** q
-        return np.bincount(part_pore, weights=values, minlength=len(self.pore_ids))
+    def contributions(self, n: float, m: float, method: str = RUN) -> np.ndarray:
+        """A·W(σ) of every pore (px²) with the pore stress method (area, centroid, max, mean or run)."""
+        part_pore, weight, sigma = self.parts[self.method(method)]
+        return np.bincount(part_pore, weights=weight * weibull(sigma, n, m), minlength=len(self.pore_ids))
 
     def to_picture(self, xi, zeta) -> tuple[np.ndarray, np.ndarray]:
         """(xi, zeta) -> picture px (x, y)."""
@@ -114,36 +93,47 @@ class Image:
 
 @dataclass
 class Sample:
-    """One ID: its sections and the cracks of the labeler."""
+    """One ID: its sections and the cracks of the labeler. An ID with cracks but without pore results
+    has no sections; its cracks are still used in the fit (σ from the project stress field)."""
 
     id: str
+    stress: StressField | None = None       # the stress field of the project (config.yaml input.stress_field)
     images: list[Image] = field(default_factory=list)
     cracks: list[Crack] = field(default_factory=list)
     crack_file: Path | None = None
     crack_note: str = ""                    # e.g. cracks without sample frame in the labeler
+    pore_results: bool = True               # False: only a crack file (no <ID>_results in pores_dir)
 
 
 def load_all(config: dict, report=print, pictures: bool = True) -> list[Sample]:
-    """All IDs of input.pores_dir, sorted by ID, with their cracks. pictures=False: the sample
-    pictures are not made (faster; for scripts without window)."""
+    """All IDs of input.pores_dir and all IDs with a crack file, sorted by ID. Every pore and every
+    crack gets its σ from the ONE stress field of the project (input.stress_field). pictures=False:
+    the sample pictures are not made (faster; for scripts without window)."""
     pores_dir = resolve(config["input"]["pores_dir"])
+    if not pores_dir.is_dir():
+        raise FileNotFoundError(f"config.yaml input.pores_dir: folder {pores_dir} does not exist")
+    stress = load_field(resolve(config["input"]["stress_fields_dir"]), config["input"]["stress_field"])
     cracks = find_cracks(resolve(config["input"]["cracks_dir"]))
     folders = sorted(p for p in pores_dir.iterdir() if p.is_dir() and p.name.endswith(RESULTS_SUFFIX))
-    report(f"{len(folders)} IDs in {pores_dir}, crack files for {len(cracks)} IDs")
-    fields_dir = resolve(config["input"]["stress_fields_dir"])
+    report(f"{len(folders)} IDs in {pores_dir}, crack files for {len(cracks)} IDs, stress field {stress.key}")
 
     def one(folder: Path) -> Sample:
-        sample = load_sample(folder, fields_dir, config["plot"], pictures)
+        sample = load_sample(folder, stress, config["plot"], pictures)
         if sample.id in cracks:
             sample.crack_file, sample.cracks, sample.crack_note = cracks[sample.id]
         report(f"  {sample.id}: {len(sample.images)} images, {len(sample.cracks)} cracks")
+        for image in sample.images:
+            if image.warning:
+                report(f"    {image.name}: {image.warning}")
         return sample
 
     with ThreadPoolExecutor() as pool:
         samples = list(pool.map(one, folders))
     for orphan in sorted(set(cracks) - {s.id for s in samples}):
-        report(f"  crack file without pore results: {cracks[orphan][0]}")
-    return samples
+        path, own, note = cracks[orphan]
+        samples.append(Sample(orphan, stress, cracks=own, crack_file=path, crack_note=note, pore_results=False))
+        report(f"  {orphan}: no pore results, {len(own)} cracks (used in the fit)")
+    return sorted(samples, key=lambda sample: sample.id)
 
 
 def read_crack_table(path: Path) -> pd.DataFrame:
@@ -178,28 +168,38 @@ def find_cracks(folder: Path) -> dict[str, tuple[Path, list[Crack], str]]:
     return result
 
 
-def load_sample(folder: Path, fields_dir: Path, plot: dict, pictures: bool = True) -> Sample:
-    sample = Sample(folder.name[:-len(RESULTS_SUFFIX)])
-    for row in _rows(folder / "images.json"):
+def load_sample(folder: Path, stress: StressField, plot: dict, pictures: bool = True) -> Sample:
+    sample = Sample(folder.name[:-len(RESULTS_SUFFIX)], stress)
+    for row in read_rows(folder / "images.json"):
         try:
-            sample.images.append(load_image(folder / row["image"], row, fields_dir, plot, pictures))
+            sample.images.append(load_image(folder / row["image"], row, stress, plot, pictures))
         except Exception as error:                     # one bad image must not stop the program
             sample.images.append(Image(row["image"], note=f"cannot be read – {type(error).__name__}: {error}"))
     return sample
 
 
-def load_image(folder: Path, row: dict, fields_dir: Path, plot: dict, pictures: bool = True) -> Image:
+def load_image(folder: Path, row: dict, stress: StressField, plot: dict, pictures: bool = True) -> Image:
+    """One section; σ from the project field `stress`. If Pore_Detection used another field for it
+    (images.json stress_field), the section is computed with the project field and warned about."""
     name = row["image"]
-    if _empty(row.get("frame_length_px")):
-        return Image(name, note="no sample frame found by Pore_Detection – no stress, no A g^q")
-    if _empty(row.get("pore_stress")) or _empty(row.get("stress_field")):
-        return Image(name, note="pore_index was not run for this image (no stress field)")
+    frame = ("frame_length_px", "frame_thickness_px", "frame_angle_deg", "frame_origin_px")
+    if is_empty(row.get("frame_length_px")):
+        return Image(name, note="no sample frame found by Pore_Detection – no stress, no A·W(σ)")
+    missing = [key for key in frame if is_empty(row.get(key))]
+    if missing:
+        return Image(name, note=f"sample frame incomplete in images.json ({', '.join(missing)} empty)")
+    if is_empty(row.get("pore_stress")):
+        return Image(name, note="pore_index was not run for this image (no pore stress method)")
     mode = row["pore_stress"]
     if mode not in PORE_STRESS:
         return Image(name, note=f"unknown pore_stress '{mode}'")
-    stress = load_field(fields_dir, row["stress_field"])
+    run_field = row.get("stress_field")
+    warning = ""
+    if not is_empty(run_field) and str(run_field) != stress.key:
+        warning = (f"Pore_Detection used stress field '{run_field}', computed here with the project field "
+                   f"'{stress.key}' (config.yaml input.stress_field)")
 
-    labels = _read(folder / "labels.tif", cv2.IMREAD_UNCHANGED)
+    labels = read_image(folder / "labels.tif", cv2.IMREAD_UNCHANGED)
     flat = np.flatnonzero(labels)
     ids = labels.ravel()[flat]
     rows, cols = np.divmod(flat, labels.shape[1])
@@ -210,18 +210,18 @@ def load_image(folder: Path, row: dict, fields_dir: Path, plot: dict, pictures: 
     dy, dx = rows - oy, cols - ox
     x, z = dx * xx + dy * xy, dx * zx + dy * zy
     xi, zeta = np.clip(x / length, 0, 1), np.clip(z / thickness, 0, 1)
-    g = stress.evaluate(xi, zeta)
+    sigma = stress.evaluate(xi, zeta)
 
     pore_ids, index, count = np.unique(ids, return_inverse=True, return_counts=True)
     n = len(pore_ids)
-    parts = _parts(index, n, xi, zeta, g, stress)
+    parts = _parts(index, n, xi, zeta, sigma, stress)
 
     margin = plot["picture_margin"] * max(length, thickness)
     scale = picture_scale(plot, max(length, thickness) + 2 * margin)
-    image = Image(name, pore_ids=pore_ids, run_method=mode, parts=parts, stress=stress,
+    image = Image(name, warning=warning, pore_ids=pore_ids, run_method=mode, parts=parts,
                   pore_xi=np.bincount(index, weights=xi, minlength=n) / count,
                   pore_zeta=np.bincount(index, weights=zeta, minlength=n) / count,
-                  sample_area_px2=float(row["sample_area_outer_px2"]) + float(row["sample_area_inner_px2"]),
+                  sample_area_px2=_number(row.get("sample_area_outer_px2")) + _number(row.get("sample_area_inner_px2")),
                   scale=scale, margin_px=margin, length_px=length, thickness_px=thickness)
     sx, sz = np.bincount(index, weights=x, minlength=n) / count, np.bincount(index, weights=z, minlength=n) / count
     image.pore_xy = np.column_stack([scale * (sx + margin), scale * (thickness + margin - sz)])
@@ -234,24 +234,24 @@ def load_image(folder: Path, row: dict, fields_dir: Path, plot: dict, pictures: 
     return image
 
 
-def _parts(index, n, xi, zeta, g, stress) -> dict:
-    """The parts (pore, w, g) of every method; index = pore of every pixel, g = stress at every pixel.
+def _parts(index, n, xi, zeta, sigma, stress) -> dict:
+    """The parts (pore, w, σ) of every method; index = pore of every pixel, σ = stress at every pixel.
     area / centroid / max as pore_index of Pore_Detection (parts split at the zone boundary)."""
     part = 2 * index + (zeta >= ZONE_BOUNDARY)
     part_area = np.bincount(part, minlength=2 * n).astype(np.float64)
     used = part_area > 0
     zone_pore, zone_area = (np.arange(2 * n) // 2)[used], part_area[used]
     area = np.maximum(part_area, 1)
-    centroid_g = stress.evaluate(np.bincount(part, weights=xi, minlength=2 * n) / area,
+    centroid_sigma = stress.evaluate(np.bincount(part, weights=xi, minlength=2 * n) / area,
                                  np.bincount(part, weights=zeta, minlength=2 * n) / area)
-    max_g = np.zeros(2 * n)
-    np.maximum.at(max_g, part, g)
+    max_sigma = np.full(2 * n, -np.inf)                 # -inf: also right for negative stresses
+    np.maximum.at(max_sigma, part, sigma)
     pore_area = np.bincount(index, minlength=n).astype(np.float64)
     return {
-        "area": (index, np.ones(len(g)), g),
-        "centroid": (zone_pore, zone_area, centroid_g[used]),
-        "max": (zone_pore, zone_area, max_g[used]),
-        "mean": (np.arange(n), pore_area, np.bincount(index, weights=g, minlength=n) / pore_area),
+        "area": (index, np.ones(len(sigma)), sigma),
+        "centroid": (zone_pore, zone_area, centroid_sigma[used]),
+        "max": (zone_pore, zone_area, max_sigma[used]),
+        "mean": (np.arange(n), pore_area, np.bincount(index, weights=sigma, minlength=n) / pore_area),
     }
 
 
@@ -259,13 +259,20 @@ def _picture_source(folder: Path, row: dict, labels: np.ndarray) -> tuple[np.nda
     """The original image (path in images.json), else a picture made from the masks of the results."""
     for key in ("draw_path", "path"):
         path = row.get(key)
-        if not _empty(path) and Path(path).is_file():
-            return cv2.cvtColor(_read(Path(path), cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB), "original"
+        if not is_empty(path) and Path(path).is_file():
+            return cv2.cvtColor(read_image(Path(path), cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB), "original"
     roi = folder / "roi_mask.tif"
-    sample = _read(roi, cv2.IMREAD_GRAYSCALE) > 0 if roi.is_file() else np.ones(labels.shape, bool)
+    sample = read_image(roi, cv2.IMREAD_GRAYSCALE) > 0 if roi.is_file() else np.ones(labels.shape, bool)
+    if sample.shape != labels.shape:                    # mask of another size: only the pores
+        sample = np.ones(labels.shape, bool)
     gray = np.where(sample, 205, 250).astype(np.uint8)
     gray[labels > 0] = 30
     return np.dstack([gray] * 3), "from masks (original not found)"
+
+
+def _number(value) -> float:
+    """A number of images.json; empty: nan (e.g. a sample area: then Φ is nan, the fit is not affected)."""
+    return math.nan if is_empty(value) else float(value)
 
 
 def picture_scale(plot: dict, edge_px: float) -> float:
@@ -289,21 +296,3 @@ def _straighten(original, scale, margin, length, thickness, origin, x_axis, z_ax
     return cv2.warpAffine(small, matrix, (width, height), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
                           borderMode=cv2.BORDER_CONSTANT, borderValue=(255, 255, 255))
 
-
-def _rows(path: Path) -> list[dict]:
-    """Column-wise JSON table ({"column": [values]}) -> list of rows."""
-    with open(path, encoding="utf-8") as file:
-        table = json.load(file)
-    return [dict(zip(table, values)) for values in zip(*table.values())]
-
-
-def _read(path: Path, flags: int) -> np.ndarray:
-    """cv2.imread that also works with non-ASCII paths."""
-    image = cv2.imdecode(np.fromfile(path, dtype=np.uint8), flags)
-    if image is None:
-        raise OSError(f"cannot read {path}")
-    return image
-
-
-def _empty(value) -> bool:
-    return value is None or (isinstance(value, float) and math.isnan(value))

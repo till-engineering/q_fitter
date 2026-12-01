@@ -9,7 +9,7 @@ Einstellungen: `config.yaml` → `geometry` (Toleranz, Keilwinkel, Ausgabeordner
 Der q fitter rechnet in **relativen** Koordinaten: $\xi = x / L$ entlang der Probe und
 $\zeta = z / T$ über die Dicke, jeweils im Probenrahmen des Bildes. Ein Riss bei $(\xi, \zeta)$ auf
 der Bruchfläche wird an derselben Stelle $(\xi, \zeta)$ in jeden Schliff übertragen, und auch die
-Spannung $g(\xi, \zeta)$ wird relativ berechnet. Das ist nur richtig, wenn alle Rahmen einer ID
+Spannung $\sigma(\xi, \zeta)$ wird relativ berechnet. Das ist nur richtig, wenn alle Rahmen einer ID
 **dieselbe Geometrie** beschreiben. Ist die Bruchfläche z. B. 25 % dicker als der Schliff (anderer
 Ort der Probe, schräger Schnitt, falsch erkannter Rahmen), liegt ein Riss bei $\zeta = 0{,}9$ auf der
 Bruchfläche physikalisch woanders als $\zeta = 0{,}9$ im Schliff.
@@ -67,7 +67,7 @@ als Faktor da (z. B. `×1.6e+09`): Das ist dann fast immer ein falsch gelesener 
 | Umriss füllt das Einheitsquadrat nicht | Rahmen falsch erkannt | Rahmen von Hand setzen (beide Programme können das) |
 | Nur die **Bruchfläche** weicht ab, die Schliffe untereinander passen | Bruch an anderer Stelle als die Schliffe, oder Rahmen des Labelers falsch | Rahmen im Labeler prüfen; die Fehler in µm im Tab „Cracks“ abschätzen |
 | `d_below_outer_um` klein gegen die Porengrößen und den Spannungsgradienten | Relative Rechnung unkritisch | – |
-| `d_below_outer_um` groß (z. B. > 5 % der Dicke) | Riss liegt im Schliff an anderer Tiefe, $g$ am Riss ist entsprechend falsch, der Fit von q verschoben | Geometrie klären; die ID ggf. aus dem Fit nehmen |
+| `d_below_outer_um` groß (z. B. > 5 % der Dicke) | Riss liegt im Schliff an anderer Tiefe, $\sigma$ am Riss ist entsprechend falsch, der Fit von n, m verschoben | Geometrie klären; die ID ggf. aus dem Fit nehmen |
 
 ## Testdaten
 

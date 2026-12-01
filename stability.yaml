@@ -1,26 +1,33 @@
-# Stability of the fitted q (stability_main.py, no window) – the settings of this script only.
-# Input, target (fit.target: formula curves or the crack origins), g range, weight (fit.weight) and
-# q range (q.min, q.max, q.step) come from config.yaml, so the q of all data is the same as in the window.
+# Stability of the fitted Weibull parameters n, m (stability_main.py, no window) – the settings of this
+# script only. Input, target (fit.target: formula curves or the crack origins), σ range, parameter
+# ranges and fixed parameters (weibull) come from config.yaml; every fit is the fit of the window.
 # Paths are relative to the project folder (or absolute).
 
 pore_stress: run          # stress of a pore: run (as in the Pore_Detection run), area, centroid, max, mean
 
+# ---- runs: the data drawn again at random, n, m fitted for every draw
 mode: exclude             # exclude   = per run leave out a random share of the units (keep_fraction is kept)
-                          #             and fit q to the rest -> how much q depends on which samples are in
-                          # bootstrap = per run draw as many units as there are, with replacement, fit q
-                          #             -> spread of q = uncertainty of the q of all data (confidence interval)
+                          #             and fit to the rest -> how much n, m depend on which samples are in
+                          # bootstrap = per run draw as many units as there are, with replacement, and fit
+                          #             -> spread of n, m = uncertainty of the fit of all data (confidence interval)
                           # with fit.target = cracks the cracks of the IDs left out are left out, too
 
 unit: image               # what is left out / drawn:
                           #   id           = whole IDs with all their sections (and their cracks)
-                          #   image        = single sections from all IDs together (an ID and its cracks
-                          #                  stay in as long as one of its sections is in)
+                          #   image        = single sections from all IDs together (the cracks of an ID count
+                          #                  as long as one of its sections is in)
                           #   hierarchical = IDs with replacement, then in every drawn ID its sections with
                           #                  replacement (only mode bootstrap)
 
-runs: 20                  # number of random draws
+runs: 20                  # number of random draws (0 = only the influence analysis)
 keep_fraction: 0.8        # mode exclude: share of the units kept (the rest is left out)
 seed: 1                   # random seed (same seed = same result); null = new draws every start
-confidence: 95            # confidence interval in % (percentiles of the q of the runs)
+confidence: 95            # confidence interval in % (percentiles of the runs)
 
-output_dir: output/stability   # stability_<mode>_<unit>_<pore stress>.xlsx + .png
+# ---- influence: which ID, which pore determines n, m most (Paretos, no random)
+influence:
+  pores: 100              # the pores with the largest contribution A·W(σ) at the fitted n, m are left out one
+                          # by one and n, m fitted again (0 = no pores); every ID is always left out once
+  top: 25                 # bars per Pareto (IDs and pores)
+
+output_dir: output/stability   # stability_<mode>_<unit>_<pore stress>_weight-<weight>.xlsx + .png + _influence_<curve>.png

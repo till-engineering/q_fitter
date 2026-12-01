@@ -27,7 +27,9 @@ import cv2
 import numpy as np
 import pandas as pd
 
-from .data import CRACKS_SUFFIX, RESULTS_SUFFIX, _empty, _read, _rows, read_crack_table, resolve
+from .config import resolve
+from .data import CRACKS_SUFFIX, RESULTS_SUFFIX, read_crack_table
+from .files import is_empty, read_image, read_rows
 
 IMAGES_JSON = "images.json"
 FRAMES_JSON = "frames.json"
@@ -101,7 +103,7 @@ def load_geometry(config: dict) -> list[IdGeometry]:
     pores_dir = resolve(config["input"]["pores_dir"])
     for folder in sorted(p for p in pores_dir.iterdir() if p.is_dir() and p.name.endswith(RESULTS_SUFFIX)):
         geometry = ids.setdefault(folder.name[:-len(RESULTS_SUFFIX)], IdGeometry(folder.name[:-len(RESULTS_SUFFIX)]))
-        for row in _rows(folder / IMAGES_JSON):
+        for row in read_rows(folder / IMAGES_JSON):
             frame = _frame(SECTION, row, folder / row["image"] / ROI_MASK)
             if isinstance(frame, str):
                 geometry.missing.append(f"section {row['image']}: {frame}")
@@ -125,8 +127,8 @@ def _load_fractures(geometry: IdGeometry, path: Path) -> None:
     geometry.cracks = [CrackPoint(f"C{i + 1}", str(row.image), float(row.xi), float(row.zeta))
                        for i, row in enumerate(placed.itertuples())]
     if (folder / IMAGES_JSON).is_file():            # the results folder of the labeler
-        manual = {row["image"]: row for row in _rows(folder / FRAMES_JSON)} if (folder / FRAMES_JSON).is_file() else {}
-        for row in _rows(folder / IMAGES_JSON):
+        manual = {row["image"]: row for row in read_rows(folder / FRAMES_JSON)} if (folder / FRAMES_JSON).is_file() else {}
+        for row in read_rows(folder / IMAGES_JSON):
             hand = manual.get(row["image"])
             if hand is not None:                    # as apply_frames of the labeler
                 row = {**row, "frame_origin_px": hand["origin_px"], "frame_angle_deg": hand["angle_deg"],
@@ -141,26 +143,26 @@ def _load_fractures(geometry: IdGeometry, path: Path) -> None:
         return
     images = pd.read_excel(path, sheet_name=IMAGES_SHEET)    # only the Excel: sizes, no outline
     for row in images.to_dict("records"):
-        if _empty(row.get("frame_length_px")) or _empty(row.get("frame_thickness_px")):
+        if is_empty(row.get("frame_length_px")) or is_empty(row.get("frame_thickness_px")):
             geometry.missing.append(f"fracture {row['image']}: no frame in the labeler")
             continue
         size = row.get("pixel_size_um")
         geometry.fractures.append(Frame(FRACTURE, str(row["image"]), float(row["frame_length_px"]),
                                         float(row["frame_thickness_px"]),
-                                        math.nan if _empty(size) else float(size),
+                                        math.nan if is_empty(size) else float(size),
                                         note="only the Excel (no images.json): no outline"))
 
 
 def _frame(source: str, row: dict, mask: Path) -> "Frame | str":
     """Frame of a row of images.json (both programs write the same frame_* columns); else the reason."""
-    if _empty(row.get("frame_length_px")) or _empty(row.get("frame_thickness_px")):
+    if is_empty(row.get("frame_length_px")) or is_empty(row.get("frame_thickness_px")):
         note = row.get("frame_note")
         return f"no sample frame{f' ({note})' if note else ''}"
     size = row.get("pixel_size_um")
     wedge = row.get("frame_wedge_deg")
     frame = Frame(source, row["image"], float(row["frame_length_px"]), float(row["frame_thickness_px"]),
-                  math.nan if _empty(size) else float(size), str(row.get("scale_label") or ""),
-                  wedge_deg=math.nan if _empty(wedge) else float(wedge))
+                  math.nan if is_empty(size) else float(size), str(row.get("scale_label") or ""),
+                  wedge_deg=math.nan if is_empty(wedge) else float(wedge))
     origin = row.get("frame_origin_px")
     if isinstance(origin, (list, tuple)) and mask.is_file():
         frame.outline = _outline(mask, origin, float(row["frame_angle_deg"]))
@@ -172,7 +174,7 @@ def _frame(source: str, row: dict, mask: Path) -> "Frame | str":
 def _outline(path: Path, origin, angle_deg: float) -> np.ndarray | None:
     """Outline of the largest object of the mask in the sample frame (x, z in px) – same frame maths
     as the q fitter (data.load_image) and both programs."""
-    mask = (_read(path, cv2.IMREAD_GRAYSCALE) > 0).astype(np.uint8)
+    mask = (read_image(path, cv2.IMREAD_GRAYSCALE) > 0).astype(np.uint8)
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     if not contours:
         return None

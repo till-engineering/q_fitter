@@ -30,7 +30,7 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton, QScrollArea,
                                QSizePolicy, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
-from .data import resolve
+from .config import resolve
 from .geometry import FRACTURE, OFF_SCALE, SECTION, Frame, IdGeometry, crack_table, frame_table
 from .plot import STYLE, section_color, section_letter
 

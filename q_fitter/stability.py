@@ -1,44 +1,37 @@
-"""Stability of the fitted q (stability_main.py, settings: stability.yaml).
+"""Stability of the fitted n, m (stability_main.py, settings: stability.yaml). Every fit here is
+Fitter.fit_selection – the same code as the fit in the window, only on other data (pool.Selection).
 
-The samples are drawn again at random many times and q is fitted for every draw:
+Runs: the data is drawn again at random many times and n, m are fitted for every draw:
 
-    bootstrap   as many units as there are, with replacement -> spread of q = uncertainty of the q
-                of all data; confidence interval = percentiles of the q of the runs
-    exclude     a random share of the units is left out (keep_fraction is kept), q is fitted to the
-                rest -> how much q depends on which samples are in
+    bootstrap   as many units as there are, with replacement -> spread = uncertainty of the
+                parameters of all data; confidence interval = percentiles of the runs
+    exclude     a random share of the units is left out (keep_fraction is kept), fitted to the rest
+                -> how much the parameters depend on which samples are in
 
-    unit id            whole IDs with all their sections
-         image         single sections of all IDs together, grouped by their ID again
+    unit id            whole IDs with all their sections and their cracks
+         image         single sections of all IDs together; the cracks of an ID count (once) as
+                       long as one of its sections is in (an ID without pore results: always)
          hierarchical  IDs with replacement, then the sections of every drawn ID with replacement
                        (only bootstrap)
 
-Target (config.yaml fit.target): formula -> the curves of fit.curves, the same for every draw;
-cracks -> the crack origins of the IDs in the draw only (an ID left out takes its cracks with it, an
-ID drawn twice counts its cracks twice); with unit image an ID stays in as long as one of its
-sections is in.
+With fit.target = cracks the target is made from the cracks of the IDs in the draw (an ID drawn
+twice counts its cracks twice); with formula the curves are the same for every draw.
 
-Fast: F_q of every section is computed once for all q of the scan (config.yaml q) on the grid of
-the fit (cumulated Σ w g^q up to every grid point, all scaled by g_top^q). A draw is then only a
-sum over these tables:
-
-    weight id    every drawn copy of an ID: F = Σ_its sections C / Σ_its sections C(g_top);
-                 model = mean over the copies
-    weight pore  F = Σ_all drawn sections C / Σ C(g_top)
-
-The same g range (g_min, g_top of ALL data) is used for every draw. q of a draw = minimum of the
-RMS on the q scan, refined by a parabola through the minimum and its two neighbours (the fit in the
-window refines by golden section: both are printed for all data).
+Influence (all data, no random): every ID is left out once (its sections and cracks) and fitted again;
+the pores with the largest contribution w·W(σ) at the fitted parameters (influence.pores) are left out
+one by one and fitted again, starting from the result of all data (leaving one pore out moves the
+minimum only a little). Influence of an ID / pore = change of n, m when it is left out.
 """
 
 import math
-from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
 import yaml
 
-from .data import METHODS, PROJECT_DIR, RUN, Sample
-from .fit import CRACKS, Fitter, crack_curve, crack_stresses
+from .config import METHODS, PROJECT_DIR, RUN, require
+from .fit import Fitter, Result
+from .pool import Pool, Selection
 
 CONFIG = PROJECT_DIR / "stability.yaml"
 MODES = ("bootstrap", "exclude")
@@ -47,8 +40,10 @@ UNITS = ("id", "image", "hierarchical")
 
 def load_settings() -> dict:
     with open(CONFIG, encoding="utf-8") as file:
-        settings = yaml.safe_load(file)
-    checks = (("pore_stress", (RUN, *METHODS)), ("mode", MODES), ("unit", UNITS))
+        settings = yaml.safe_load(file) or {}
+    require(settings, ("pore_stress", "mode", "unit", "runs", "keep_fraction", "seed", "confidence",
+                       "influence.pores", "influence.top", "output_dir"), "stability.yaml")
+    checks =(("pore_stress", (RUN, *METHODS)), ("mode", MODES), ("unit", UNITS))
     for key, allowed in checks:
         if settings[key] not in allowed:
             raise ValueError(f"stability.yaml {key}: '{settings[key]}' – allowed: {', '.join(allowed)}")
@@ -58,220 +53,184 @@ def load_settings() -> dict:
         raise ValueError("stability.yaml keep_fraction: 0 < fraction < 1 needed")
     if not 0 < float(settings["confidence"]) < 100:
         raise ValueError("stability.yaml confidence: 0 < confidence < 100 needed")
-    if int(settings["runs"]) < 1:
-        raise ValueError("stability.yaml runs: at least 1")
+    if int(settings["runs"]) < 0:
+        raise ValueError("stability.yaml runs: at least 0")
+    influence = settings["influence"]
+    if int(influence["pores"]) < 0 or int(influence["top"]) < 1:
+        raise ValueError("stability.yaml influence: pores >= 0, top >= 1 needed")
     return settings
 
 
-@dataclass
-class Section:
-    id: str
-    image: str
+# -------------------------------------------------------------------------------- draws
 
-
-class Tables:
-    """Cumulated Σ w g^q of every section with pores in [g_min, g_top]: cum (sections, q, grid);
-    the crack stresses of every ID."""
-
-    def __init__(self, fitter: Fitter, samples: list[Sample], method: str, report=print):
-        grid, q_scan = fitter.grid, fitter.q_scan
-        log_top = math.log(fitter.g_top)
-        self.sections: list[Section] = []
-        self.left_out: list[str] = []
-        self.cracks: dict[str, np.ndarray] = {}
-        tables = []
-        for sample in samples:
-            for image in sample.images:
-                if not image.ok:
-                    continue
-                _, w, g = image.parts[image.method(method)]
-                keep = (g >= fitter.g_min) & (g <= fitter.g_top) & (w > 0)
-                if not keep.any():
-                    self.left_out.append(f"{image.name}: no pores with g in [{fitter.g_min:g}, {fitter.g_top:.3g}]")
-                    continue
-                w, g = w[keep].astype(np.float64), g[keep].astype(np.float64)
-                bins = np.searchsorted(grid, g, side="left")       # counted at every grid point >= g
-                log_g = np.log(g) - log_top                          # <= 0: no overflow
-                table = np.empty((len(q_scan), len(grid)))
-                for k, q in enumerate(q_scan):
-                    table[k] = np.cumsum(np.bincount(bins, weights=w * np.exp(q * log_g), minlength=len(grid)))
-                tables.append(table)
-                self.sections.append(Section(sample.id, image.name))
-            self.cracks[sample.id] = crack_stresses([sample], fitter.g_min, fitter.g_top)
-            report(f"  tables {sample.id}: done")
-        self.cum = np.array(tables)                                  # (sections, q, grid)
-        self.ids = sorted({s.id for s in self.sections})
-        self.of_id = {i: [k for k, s in enumerate(self.sections) if s.id == i] for i in self.ids}
-
-    def model(self, copies: np.ndarray, weight: str) -> np.ndarray:
-        """F_q on the grid for every q of the scan (q, grid); copies: (k, sections) counts, one row per
-        drawn copy of an ID."""
-        if weight == "pore":
-            total = np.tensordot(copies.sum(axis=0), self.cum, axes=1)          # (q, grid)
-            return total / total[:, -1:]
-        per_copy = np.tensordot(copies, self.cum, axes=1)                       # (k, q, grid)
-        return (per_copy / per_copy[:, :, -1:]).mean(axis=0)
-
-    def id_of(self, row: np.ndarray) -> str:
-        return self.sections[int(np.flatnonzero(row)[0])].id
-
-    def crack_g(self, copies: np.ndarray) -> np.ndarray:
-        """Crack stresses of the IDs of the draw (once per copy)."""
-        parts = [self.cracks[self.id_of(row)] for row in copies]
-        return np.concatenate(parts) if parts else np.empty(0)
-
-
-def fit_q(model: np.ndarray, targets: np.ndarray, q_scan: np.ndarray) -> list[tuple[float, float, bool]]:
-    """(q, rms, at the edge of the q range) per curve: minimum of the RMS on the scan, refined by a
-    parabola through the minimum and its neighbours."""
-    rms = np.sqrt(np.mean((model[None, :, :] - targets[:, None, :]) ** 2, axis=2))   # (curves, q)
-    results = []
-    for row in rms:
-        best = int(np.nanargmin(row))
-        q = float(q_scan[best])
-        at_limit = best in (0, len(q_scan) - 1)
-        if not at_limit:
-            y0, y1, y2 = row[best - 1], row[best], row[best + 1]
-            curvature = y0 - 2 * y1 + y2
-            if curvature > 0:
-                q += float(np.clip(0.5 * (y0 - y2) / curvature, -0.5, 0.5)) * (q_scan[best + 1] - q_scan[best])
-        results.append((q, float(row[best]), at_limit))
-    return results
-
-
-def _copies_of_ids(tables: Tables, ids) -> np.ndarray:
-    """One row per drawn ID: all its sections once."""
-    copies = np.zeros((len(ids), len(tables.sections)))
-    for row, image_id in enumerate(ids):
-        copies[row, tables.of_id[image_id]] = 1
-    return copies
-
-
-def _copies_of_sections(tables: Tables, drawn) -> np.ndarray:
-    """Drawn sections (indices, repeats allowed) grouped by their ID: one row per ID present."""
-    counts = np.bincount(np.asarray(drawn, int), minlength=len(tables.sections))
-    present = [i for i in tables.ids if counts[tables.of_id[i]].sum()]
-    copies = np.zeros((len(present), len(tables.sections)))
-    for row, image_id in enumerate(present):
-        index = tables.of_id[image_id]
-        copies[row, index] = counts[index]
-    return copies
-
-
-def draw(tables: Tables, settings: dict, rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray | None]:
-    """One run: (copies used for the fit, copies left out or None)."""
-    unit, n_ids, n_sections = settings["unit"], len(tables.ids), len(tables.sections)
+def draw(pool: Pool, settings: dict, rng: np.random.Generator) -> tuple[Selection, Selection | None]:
+    """One run: (selection used for the fit, selection left out or None)."""
+    unit, n_ids, n_sections = settings["unit"], len(pool.ids), len(pool.sections)
     if settings["mode"] == "bootstrap":
         if unit == "id":
-            return _copies_of_ids(tables, rng.choice(tables.ids, n_ids)), None
+            copies = np.bincount(rng.integers(0, n_ids, n_ids), minlength=n_ids).astype(float)
+            return Selection(copies[pool.section_id], copies), None
         if unit == "image":
-            return _copies_of_sections(tables, rng.integers(0, n_sections, n_sections)), None
-        rows = []                                                  # hierarchical
-        for image_id in rng.choice(tables.ids, n_ids):
-            own = tables.of_id[image_id]
-            row = np.zeros(n_sections)
-            np.add.at(row, rng.choice(own, len(own)), 1)
-            rows.append(row)
-        return np.array(rows), None
-    units = tables.ids if unit == "id" else list(range(n_sections))
-    order = rng.permutation(len(units))
-    size = min(max(round(float(settings["keep_fraction"]) * len(units)), 1), len(units) - 1)
-    kept, out = order[:size], order[size:]
+            return _of_sections(pool, np.bincount(rng.integers(0, n_sections, n_sections), minlength=n_sections)), None
+        sections, cracks = np.zeros(n_sections), np.zeros(n_ids)        # hierarchical
+        for index in rng.integers(0, n_ids, n_ids):
+            own = np.flatnonzero(pool.section_id == index)
+            np.add.at(sections, rng.choice(own, len(own)), 1)
+            cracks[index] += 1
+        return Selection(sections, cracks), None
+    count = n_ids if unit == "id" else n_sections
+    size = min(max(round(float(settings["keep_fraction"]) * count), 1), count - 1)
+    kept = np.zeros(count)
+    kept[rng.permutation(count)[:size]] = 1
     if unit == "id":
-        return (_copies_of_ids(tables, [units[k] for k in kept]),
-                _copies_of_ids(tables, [units[k] for k in out]))
-    return _copies_of_sections(tables, kept), _copies_of_sections(tables, out)
+        return Selection(kept[pool.section_id], kept), Selection(1 - kept[pool.section_id], 1 - kept)
+    return _of_sections(pool, kept), _of_sections(pool, 1 - kept, left_out=True)
 
 
-def describe(tables: Tables, copies: np.ndarray | None) -> str:
-    """The images as text, one entry per copy of an ID: 'ID: image, image×2'."""
-    if copies is None:
+def _of_sections(pool: Pool, sections: np.ndarray, left_out: bool = False) -> Selection:
+    """Sections drawn (counts): the cracks of an ID count once if one of its sections is in; an ID
+    without sections (only cracks) has nothing to draw, its cracks always count (so it is never in
+    the left-out part)."""
+    sections = np.asarray(sections, dtype=float)
+    present = np.bincount(pool.section_id, weights=sections, minlength=len(pool.ids)) > 0
+    without = np.bincount(pool.section_id, minlength=len(pool.ids)) == 0
+    return Selection(sections, (present | (without & (not left_out))).astype(float))
+
+
+def units(pool: Pool, settings: dict) -> int:
+    """Number of units that are drawn (IDs, or sections for unit image)."""
+    return len(pool.sections) if settings["unit"] == "image" else len(pool.ids)
+
+
+def describe(pool: Pool, selection: Selection | None) -> str:
+    """The data of a selection as text: 'ID: image, image×2' (ID×2: its cracks twice)."""
+    if selection is None:
         return ""
     texts = []
-    for row in copies:
-        used = np.flatnonzero(row)
-        texts.append(f"{tables.id_of(row)}: " + ", ".join(
-            tables.sections[k].image + (f"×{int(row[k])}" if row[k] > 1 else "") for k in used))
-    return "; ".join(sorted(texts))
+    for index, name in enumerate(pool.ids):
+        own = np.flatnonzero(pool.section_id == index)
+        used = [k for k in own if selection.sections[k] > 0]
+        if not used and selection.cracks[index] <= 0:
+            continue
+        copies = selection.cracks[index]
+        head = name + (f"×{copies:g}" if copies > 1 else "")
+        texts.append(f"{head}: " + ", ".join(pool.sections[k].image.name + (
+            f"×{selection.sections[k]:g}" if selection.sections[k] > 1 else "") for k in used))
+    return "; ".join(texts)
 
 
-def _ranked(table: pd.DataFrame) -> pd.DataFrame:
-    """Column rank (1 = smallest q) per curve, the table sorted by it – rank = x of the plot."""
-    table = table.sort_values(["curve", "q", "no"], na_position="last")
-    table.insert(0, "rank", table.groupby("curve").cumcount() + 1)
-    return table
+# -------------------------------------------------------------------------------- runs
 
-
-def run(samples: list[Sample], config: dict, settings: dict, report=print):
-    """All runs -> (runs table, summary table, fitter, settings used)."""
+def run(fitter: Fitter, settings: dict, report=print) -> tuple[pd.DataFrame, pd.DataFrame, int]:
+    """All runs -> (runs table, summary table, number of different draws)."""
     method = settings["pore_stress"]
-    fitter = Fitter(samples, config)
-    if not fitter.curves:
-        raise ValueError(f"nothing to fit (config.yaml fit.target = {fitter.target}): no curves / crack origins")
+    pool = fitter.pool(method)
     full = fitter.fit(method)
     if not full.ok:
         raise ValueError(f"no fit with all data: {full.note}")
-    report(f"tables of F_q for {len(fitter.q_scan)} q values ...")
-    tables = Tables(fitter, samples, method, report)
-    for text in tables.left_out:
-        report(f"  left out: {text}")
-    if len(tables.ids) < 2:
-        raise ValueError(f"only {len(tables.ids)} ID with pores in the range – nothing to draw")
-    weight, by_cracks = config["fit"]["weight"], fitter.target == CRACKS
-    names = [c.name for c in fitter.curves]
-
-    def fit(copies: np.ndarray):
-        """[(q, rms, at limit)] per curve and the number of cracks of the target (cracks) or None."""
-        if by_cracks:
-            g = tables.crack_g(copies)
-            curves = crack_curve(g, fitter.grid)
-            if not curves:
-                return [(math.nan, math.nan, False)], 0
-            return fit_q(tables.model(copies, weight), np.array([curves[0].values]), fitter.q_scan), len(g)
-        targets = np.array([c.values for c in fitter.curves])
-        return fit_q(tables.model(copies, weight), targets, fitter.q_scan), None
-
-    fast, _ = fit(_copies_of_ids(tables, tables.ids))
-
+    if units(pool, settings) < 2:
+        kind = "sections" if settings["unit"] == "image" else "IDs"
+        raise ValueError(f"only {units(pool, settings)} {kind} – nothing to draw (stability.yaml unit)")
     seed = settings["seed"]
-    if seed is None:
-        seed = int(np.random.SeedSequence().entropy % 2**32)
-    rng = np.random.default_rng(int(seed))
+    rng = np.random.default_rng(None if seed is None else int(seed))
     rows, seen = [], set()
     runs = int(settings["runs"])
     for number in range(1, runs + 1):
-        used, out = draw(tables, settings, rng)
-        text = describe(tables, used)
+        used, out = draw(pool, settings, rng)
+        text = describe(pool, used)
         seen.add(text)
-        results, n_cracks = fit(used)
-        for name, (q, rms, at_limit) in zip(names, results):
-            row = {"no": number, "curve": name, "q": q, "rms_%": 100 * rms, "at_q_limit": at_limit,
-                   "ids": int(len(used)), "sections": int(used.sum())}
-            if by_cracks:
-                row["cracks"] = n_cracks
-            row["images_used"] = text
-            if out is not None:
-                row["images_left_out"] = describe(tables, out)
-            rows.append(row)
+        results, _ = fitter.fit_selection(pool, used)
+        # the curve of a run is named by the curve of all data (by position): with target cracks the
+        # curve of a draw has its own name (its number of cracks), the summary groups by this name
+        for base, result in zip(full.results, results):
+            rows.append({"no": number, **_values(base.curve.name, result),
+                         "ids": int(np.count_nonzero(used.cracks)), "sections": float(used.sections.sum()),
+                         "cracks": float(np.repeat(used.cracks, pool.crack_counts.astype(int)).sum()),
+                         "images_used": text, "images_left_out": describe(pool, out)})
         if number % max(1, runs // 10) == 0:
             report(f"  {number} / {runs} runs")
-    table = _ranked(pd.DataFrame(rows))
+    table = pd.DataFrame(rows)
+    return table, summarize(fitter, full.results, table, float(settings["confidence"])), len(seen)
 
-    level = float(settings["confidence"])
-    summary = []
-    for name, result, (q_fast, _, _) in zip(names, full.results, fast):
-        q = table.loc[table["curve"] == name, "q"].dropna().to_numpy()
-        own = table[table["curve"] == name]
-        summary.append({
-            "curve": name, "q_all_data": result.q, "q_all_data_scan": q_fast, "rms_all_data_%": 100 * result.rms,
-            "runs": runs, "fits": len(q), "different_draws": len(seen),
-            "mean": q.mean() if len(q) else math.nan, "std": q.std(ddof=1) if len(q) > 1 else math.nan,
-            "median": np.median(q) if len(q) else math.nan,
-            f"p{(100 - level) / 2:g}": np.percentile(q, (100 - level) / 2) if len(q) else math.nan,
-            f"p{(100 + level) / 2:g}": np.percentile(q, (100 + level) / 2) if len(q) else math.nan,
-            "at_q_limit_%": 100 * own["at_q_limit"].mean()})
-    used = {**settings, "seed": seed, "target": fitter.target, "weight": weight, "g_min": fitter.g_min,
-            "g_top": fitter.g_top, "q_min": float(fitter.q_scan[0]), "q_max": float(fitter.q_scan[-1]),
-            "q_step": float(fitter.q_scan[1] - fitter.q_scan[0]) if len(fitter.q_scan) > 1 else math.nan,
-            "ids": len(tables.ids), "sections": len(tables.sections)}
-    return table, pd.DataFrame(summary), fitter, used
+
+def _values(curve: str, result: Result) -> dict:
+    return {"curve": curve, "n": result.n, "m": result.m, "rms_%": 100 * result.rms,
+            "at_limit": ", ".join(result.at_limit), "undetermined": ", ".join(result.undetermined)}
+
+
+def summarize(fitter: Fitter, full: list[Result], table: pd.DataFrame, level: float) -> pd.DataFrame:
+    """Per curve and free parameter: value of all data and the spread of the runs."""
+    low, high = (100 - level) / 2, (100 + level) / 2
+    rows = []
+    for result in full:
+        own = table[table["curve"] == result.curve.name] if len(table) else table
+        for parameter in fitter.free:
+            name = parameter.name
+            values = own[name].dropna().to_numpy() if len(own) else np.empty(0)
+            rows.append({
+                "curve": result.curve.name, "parameter": name, "all_data": result.value(name),
+                "rms_all_data_%": 100 * result.rms, "fits": len(values),
+                "mean": values.mean() if len(values) else math.nan,
+                "std": values.std(ddof=1) if len(values) > 1 else math.nan,
+                "median": np.median(values) if len(values) else math.nan,
+                f"p{low:g}": np.percentile(values, low) if len(values) else math.nan,
+                f"p{high:g}": np.percentile(values, high) if len(values) else math.nan,
+                "undetermined_all_data": name in result.undetermined,
+                "at_limit_%": _share(own, "at_limit", name), "undetermined_%": _share(own, "undetermined", name)})
+    return pd.DataFrame(rows)
+
+
+def _share(table: pd.DataFrame, column: str, name: str) -> float:
+    """% of the runs whose column (names joined by ', ') holds the parameter."""
+    if not len(table):
+        return math.nan
+    return 100 * table[column].map(lambda text: name in text.split(", ")).mean()
+
+
+# -------------------------------------------------------------------------------- influence
+
+def influence(fitter: Fitter, method: str, pores: int, report=print) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Leave-one-out of every ID and of the `pores` largest pores -> (IDs table, pores table): per
+    curve the parameters without the ID / pore and their change against all data."""
+    pool = fitter.pool(method)
+    full = fitter.fit(method)
+    if not full.ok:
+        raise ValueError(f"no fit with all data: {full.note}")
+    crack_counts = [len(c) for c in pool.cracks]
+
+    id_rows = []
+    for index, name in enumerate(pool.ids):
+        results, _ = fitter.fit_selection(pool, pool.without_id(index))
+        for base, result in zip(full.results, results):
+            id_rows.append({"curve": base.curve.name, "id": name,
+                            "sections": int(np.count_nonzero(pool.section_id == index)),
+                            "cracks": crack_counts[index], **_change(fitter, base, result)})
+    report(f"  influence: {len(pool.ids)} IDs left out one by one")
+
+    shares, candidates = [], {}
+    for base in full.results:
+        ranked = pool.pore_contributions(base.n, base.m, fitter.weight)     # (section, pore, share)
+        shares.append({(s, p): share for s, p, share in ranked})
+        for s, p, _ in ranked[:pores]:
+            candidates[(s, p)] = True
+    pore_rows = []
+    for count, (section, pore) in enumerate(candidates, start=1):
+        results, _ = fitter.fit_selection(pool, pool.without_pore(section, pore), start=full.results)
+        image = pool.sections[section].image
+        for base, share, result in zip(full.results, shares, results):
+            pore_rows.append({"curve": base.curve.name, "id": pool.ids[pool.sections[section].id_index],
+                              "image": image.name, "pore": int(image.pore_ids[pore]),
+                              "share_%": 100 * share.get((section, pore), 0.0), **_change(fitter, base, result)})
+        if count % max(1, len(candidates) // 10) == 0:
+            report(f"  influence: {count} / {len(candidates)} pores left out")
+    return pd.DataFrame(id_rows), pd.DataFrame(pore_rows)
+
+
+def _change(fitter: Fitter, base: Result, result: Result) -> dict:
+    row = {}
+    for parameter in fitter.free:
+        name = parameter.name
+        row[f"{name}_without"] = result.value(name)
+        row[f"d{name}"] = result.value(name) - base.value(name)
+    row["rms_without_%"] = 100 * result.rms
+    return row

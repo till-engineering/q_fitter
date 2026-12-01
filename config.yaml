@@ -5,8 +5,10 @@ input:
   pores_dir: input/pores            # Pore_Detection outputs: drag the <ID>_results folders in here
   cracks_dir: input/cracks          # Fatigue_crack_labeler outputs: the <ID>_results folders (or only
                                     # the <ID>_cracks.xlsx); searched recursively for *_cracks.xlsx
-  stress_fields_dir: input/stress_fields   # stress field YAMLs (same files as in Pore_Detection);
-                                    # the field of an image is the one its run used (images.json)
+  stress_fields_dir: input/stress_fields   # stress field YAMLs (same files as in Pore_Detection)
+  stress_field: bending             # THE stress field of the project (file name without .yaml): σ of every pore
+                                    # and every crack, also of IDs without pore results; a section whose
+                                    # Pore_Detection run used another field (images.json) is warned about
 
 stress:
   pore_stress: run                  # start value of the switch in the window (stress of a pore):
@@ -16,11 +18,23 @@ stress:
                                     #   max      = highest stress in the pore (per zone)
                                     #   mean     = stress averaged over the whole pore
 
-q:                                  # slider: fixed limits, one q for all IDs
-  min: 0.0
-  max: 100.0
-  step: 0.1
-  start: 10.0
+weibull:                            # the model (FIT.md): contribution of a pore part = A·W(σ),
+                                    #   W(σ) = (1 - exp(-(σ/m)^n)) / (1 - exp(-(1/m)^n))   (W(0) = 0, W(1) = 1)
+                                    # σ = relative stress of the stress field; n = shape, m = scale
+                                    # (m >> 1: W = σ^n; small m: W saturates)
+  n:
+    min: 1.0                        # range of the control and of the fit (min > 0)
+    max: 50.0
+    log: false                      # true = control and fit scan evenly in log10 (for ranges over decades)
+    start: 10.0                     # start value of the control
+    fixed: null                     # null = fitted; a number = held at this value in every fit (also stability)
+  m:
+    min: 0.1
+    max: 10.0
+    log: true
+    start: 1.0
+    fixed: null
+  slider_steps: 1000                # positions of a slider (the number field takes any value)
 
 plot:                               # one plot per ID: Pareto of all its sections + the pictures of all sections
   top: 20                           # ranks shown: per section its top pores as bars (and numbered on its picture)
@@ -40,29 +54,36 @@ plot:                               # one plot per ID: Pareto of all its section
   picture_margin: 0.04              # embedding resin shown around the sample, share of its long side
   font_size: 11
 
-fit:                                # fit of q to measured crack curves (FIT.md): the q at which the cumulated
-                                    # Σ A g^q over the stress comes closest to the curve (all IDs in input)
-  target: cracks                   # what q is fitted to:
-                                    #   formula = the curves below (e.g. the trend line from Excel), one q per curve
+fit:                                # fit of n, m to measured crack curves (FIT.md): the n, m at which the cumulated
+                                    # Σ A·W(σ) of the pores over σ comes closest to the curve
+  weight: none                      # how the IDs count in the model curve of the pores:
+                                    #   none   = all pores of all IDs pooled (an ID counts with its pores; more
+                                    #            sections or pores = more weight); every crack counts once
+                                    #   cracks = the pore curve of every ID (its sections pooled, scaled to 100 %)
+                                    #            counts as often as the ID has cracks in [sigma_min, sigma_max]:
+                                    #            its cracks are compared with ITS pores; the number of sections
+                                    #            does not matter, IDs without cracks do not count; an ID with
+                                    #            cracks but without pores in the range gets the pooled curve
+  target: cracks                    # what n, m are fitted to:
+                                    #   formula = the curves below (e.g. the trend line from Excel), one fit per curve
                                     #   cracks  = the crack origins in input/cracks directly (the grey steps in the
-                                    #             panel: g at every crack, stress field of the first section of its
-                                    #             ID; only IDs with pore results); the curves below are not used
-  g_min: 0.5                        # range of the curves: mean stress (0 %) ...
-  g_max: 1.0                        # ... to full stress (100 %); compared only up to the highest stress of the
+                                    #             panel: σ at every crack from input.stress_field, also cracks of
+                                    #             IDs without pore results); the curves below are not used
+  sigma_min: 0.5                    # range of the curves: mean stress (0 %) ...
+  sigma_max: 1.0                    # ... to full stress (100 %); compared only up to the highest stress of the
                                     # stress fields if lower (e.g. 0.98 at the edge of an FEM field): the curve is
-                                    # then scaled to 0 % at g_min and 100 % there (percent or share does not matter)
-  points: 101                       # evenly spaced stresses in [g_min, g_max] at which model and curve are compared
-  weight: id                        # id = every ID counts the same (its sections summed), pore = Σ A g^q of all
-                                    # IDs together (large sections count more)
+                                    # then scaled to 0 % at sigma_min and 100 % there (percent or share does not matter)
+  points: 101                       # evenly spaced stresses in [sigma_min, sigma_max] at which model and curve are compared
+  scan: 41                          # coarse scan of the fit: points per free parameter over its range (then refined)
   panel_height_px: 300              # height of the fit panel in the window
-  curves:                           # the measured curves: formula in g (or x), as from the Excel trend line;
+  curves:                           # the measured curves: formula in x (or sigma), as from the Excel trend line;
                                     # allowed: ^ or ² ³ for powers, x3 for x^3, 3x for 3*x, decimal comma,
-                                    # NumPy functions (exp, log, sqrt, ...); every curve gets its own q
-    - name: example (replace)       # 3t² - 2t³ with t = 2g - 1, in percent
+                                    # NumPy functions (exp, log, sqrt, ...); every curve gets its own n, m
+    - name: example (replace)       # 3t² - 2t³ with t = 2x - 1, in percent
       formula: "y = -1600x^3 + 3600x^2 - 2400x + 500"
 
-output:                             # button "Save plots": the plots as shown (current q and pore stress)
-  plots_dir: output/plots           # per save a folder q<q>_<pore stress>: <ID>.png of every ID + fit.png
+output:                             # button "Save plots": the plots as shown (current n, m and pore stress)
+  plots_dir: output/plots           # per save a folder n<n>_m<m>_<pore stress>: <ID>.png of every ID + fit.png
   dpi: 200                          # resolution of the PNGs (100 = as large as on the screen)
 
 geometry:                           # geometry check, standalone: .venv\Scripts\python geometry_main.py (GEOMETRIE.md)

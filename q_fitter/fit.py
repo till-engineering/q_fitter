@@ -1,150 +1,75 @@
-"""Fit of q to measured crack curves (FIT.md).
+"""Fit of the Weibull parameters n, m to the measured crack curves (FIT.md).
 
-The curves are the cumulated frequency of the crack origins over the relative stress g, from 0 % at
-fit.g_min (mean stress, 0.5) to 100 % at fit.g_max (full stress, 1). config.yaml fit.target:
+    contribution of a pore part = w · W(σ),   W(σ) = (1 - exp(-(σ/m)^n)) / (1 - exp(-(1/m)^n))
 
-    formula   the curves of fit.curves, entered as formulas in g (e.g. the cubic trend line from Excel)
-    cracks    the crack origins of the input directly: the share of the cracks with g <= grid point
-              (g at the crack: stress field of the first section of its ID; only IDs with pore
-              results, only cracks in [g_min, g_top]) – a step curve, the grey steps of the panel
+Model curve: share of Σ w W(σ) of the pores at a stress <= σ, counting only parts in [sigma_min,
+sigma_top]; fit.weight = none: all pores of all IDs pooled, cracks: the curve of every ID weighted by
+the number of its cracks (pool.py). Target (config.yaml fit.target): the curves
+of fit.curves, or the crack origins of the input directly. Fitted per curve: the (n, m) with the
+smallest RMS distance between model and curve on fit.points evenly spaced stresses. A parameter with
+config.yaml weibull.<name>.fixed is held at that value; with both fixed nothing is fitted (the RMS at
+the fixed point is shown).
 
-Compared is only the range in which the stress field exists: up to g_top = min(g_max, highest
-stress of the fields of the sections). Both curves are taken conditional on [g_min, g_top]: the
-measured curve is scaled to 0 at g_min and 1 at g_top (a field that reaches only 0.98 at the edge
-compares the distribution of the cracks between 0.5 and 0.98, nothing is assumed above).
+Compared is only the range in which the stress field exists: up to sigma_top = min(sigma_max, highest
+stress of the fields of the sections); both curves are taken conditional on [sigma_min, sigma_top].
 
-The model for a q: the crack origins are spread over the stress like Σ A g^q of the pores, so the
-model curve is the share of Σ A g^q that lies at a stress <= g, counting only pores in
-[g_min, g_top]:
-
-    F_q(g) = Σ_{g_k <= g} w_k g_k^q / Σ_{g_min <= g_k <= g_top} w_k g_k^q
-
-(w_k, g_k = the parts of the pores with the pore stress method, data.py). fit.weight = id: F_q is
-the mean of F_q of every ID (every ID counts the same, the sections of an ID are summed);
-pore: Σ A g^q of all IDs together.
-
-The fitted q of a curve minimises the RMS distance between F_q and the curve on fit.points
-evenly spaced stresses: scan over the q range of the slider, then refined (golden section).
+Search (the same for the window, the stability and the influence analysis – Fitter.fit_selection):
+  1. scan: fit.scan points per free parameter over its range (log10 for a logarithmic one), every
+     combination
+  2. refinement from the best scan point: Nelder-Mead (scipy) in coordinates where every free
+     parameter runs from 0 to 1 over its range, bounded to the range, restarted until it no longer
+     improves (a simplex follows the long, slanted valley that n and m form together, which a search
+     along the axes only crawls along)
+Started from a known result (start=...), step 1 is skipped: used for the influence of single pores,
+where leaving one pore out moves the minimum only a little.
 """
 
 import math
-import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import numpy as np
+from scipy.optimize import minimize
 
+from .config import CRACKS, FORMULA, PARAMETERS, Parameter
+from .curves import Curve, crack_curve, load_curves
 from .data import Sample
-from .stress import FORMULA_NAMES
+from .pool import Pool, Selection, crack_stresses
 
-WEIGHTS = ("id", "pore")
-TARGETS = ("formula", "cracks")
-FORMULA, CRACKS = TARGETS
-GOLDEN = (math.sqrt(5) - 1) / 2
-TOLERANCE_Q = 1e-4
-FIELD_SAMPLES = 401             # per axis: highest stress of a field (formula) on this mesh over the frame
-
-
-# ------------------------------------------------------------------------------------ curves
-
-def parse_formula(text: str) -> str:
-    """Formula as written by hand or copied from an Excel trend line -> NumPy expression in g.
-    Allowed besides NumPy: 'x' for g, '^' / '²' / '³' for powers, 'x3' for x^3 (Excel loses the
-    superscript when copied), '3x' for 3*x, a decimal comma between digits ('1,5' = 1.5; separate
-    function arguments with ', ') and a leading 'y ='."""
-    s = str(text).strip()
-    s = re.sub(r"^\s*[yY]\s*=", "", s)
-    s = s.replace("−", "-").replace("²", "^2").replace("³", "^3").replace("^", "**")
-    s = re.sub(r"(?<=\d),(?=\d)", ".", s)
-    s = re.sub(r"(?<![A-Za-z_])([xg])(\d)", r"\1**\2", s)          # x3 -> x**3
-    s = re.sub(r"(\d)\s*(?=[xg](?![A-Za-z_]))", r"\1*", s)          # 3x -> 3*x
-    return re.sub(r"\bx\b", "g", s)
-
-
-@dataclass
-class Curve:
-    name: str
-    formula: str                # as in config.yaml
-    expression: str             # NumPy expression in g
-    values: np.ndarray          # target share 0..1 on the grid
-    warning: str = ""           # e.g. not rising everywhere
-    kind: str = FORMULA         # FORMULA (fit.curves) | CRACKS (crack origins of the input)
-
-
-def load_curves(fit: dict, grid: np.ndarray) -> list[Curve]:
-    """The curves of config.yaml on the grid [g_min, g_top], scaled to 0 at g_min and 1 at g_top."""
-    curves = []
-    for k, entry in enumerate(fit.get("curves") or []):
-        name = str(entry.get("name", f"curve {k + 1}"))
-        formula = str(entry["formula"])
-        expression = parse_formula(formula)
-        try:
-            raw = eval(expression, {"__builtins__": {}}, {**FORMULA_NAMES, "g": grid})
-        except Exception as error:
-            raise ValueError(f"config.yaml fit.curves '{name}': formula '{formula}' cannot be evaluated "
-                             f"(read as '{expression}'): {type(error).__name__}: {error}") from error
-        raw = np.broadcast_to(np.asarray(raw, dtype=np.float64), grid.shape).copy()
-        if not np.all(np.isfinite(raw)):
-            raise ValueError(f"config.yaml fit.curves '{name}': formula is not finite on [{grid[0]}, {grid[-1]}]")
-        warning = ""
-        span = raw[-1] - raw[0]         # percent or share; small offsets of the trend line do not matter
-        if span <= 0:
-            raise ValueError(f"config.yaml fit.curves '{name}': value at g = {grid[-1]:.3g} not above "
-                             f"the value at g_min")
-        values = (raw - raw[0]) / span
-        if np.any(np.diff(values) < -1e-6):
-            warning = "curve falls in places (cumulated frequency must rise)"
-        curves.append(Curve(name, formula, expression, values, warning))
-    return curves
-
-
-def crack_stresses(samples: list[Sample], g_min: float, g_top: float) -> np.ndarray:
-    """g at every crack origin of the input (stress field of the first section of its ID), only the
-    cracks in [g_min, g_top]."""
-    values = []
-    for sample in samples:
-        image = next((image for image in sample.images if image.ok), None)
-        if image is None or not sample.cracks:
-            continue
-        g = image.stress.evaluate([c.xi for c in sample.cracks], [c.zeta for c in sample.cracks])
-        values.extend(float(v) for v in np.atleast_1d(g))
-    values = np.array(values)
-    return values[(values >= g_min) & (values <= g_top)]
-
-
-def crack_curve(g: np.ndarray, grid: np.ndarray) -> list[Curve]:
-    """The crack origins as target: share of the cracks with g <= grid point (none: no curve)."""
-    if not len(g):
-        return []
-    values = np.searchsorted(np.sort(g), grid, side="right") / len(g)
-    return [Curve(f"cracks in input (n = {len(g)})", "", "", values, kind=CRACKS)]
-
-
-# ------------------------------------------------------------------------------------ model
-
-@dataclass
-class _Id:
-    """The pore parts of one ID with g in [g_min, g_top], sorted by g."""
-    weight: np.ndarray
-    g: np.ndarray
-    log_g: np.ndarray
-    index: np.ndarray           # per grid point: number of parts with g <= grid point
+FIELD_SAMPLES = 401         # per axis: highest stress of a field (formula) on this mesh over the frame
+TOLERANCE = 1e-6            # refinement: parameter accuracy as share of the range (also: at the edge)
+RESTARTS = 5                # refinement: Nelder-Mead runs at most (each from the result of the last)
+UNDETERMINED_RMS = 1e-4     # a parameter that reaches an end of its range with the RMS rising by less
+                            # (0.01 percentage points) is reported as not determined by the data
 
 
 @dataclass
 class Result:
     curve: Curve
-    q: float                    # fitted q (nan: no model)
-    rms: float                  # RMS distance at q (share 0..1)
-    at_limit: bool = False      # minimum at the edge of the q range
+    n: float                    # nan: no fit (no data)
+    m: float
+    rms: float                  # RMS distance (share 0..1)
+    at_limit: tuple[str, ...] = ()      # free parameters at the edge of their range
+    undetermined: tuple[str, ...] = ()  # free parameters that can go to an end of their range at about
+                                        # the same RMS (e.g. m for W = σ^n): their value means nothing
+
+    def value(self, name: str) -> float:
+        return getattr(self, name)
+
+
+@dataclass
+class Scan:
+    """RMS of the scan of all data, for the fit panel: rms (curves, *len(axes)) over the free parameters."""
+    names: tuple[str, ...]
+    axes: tuple[np.ndarray, ...]
+    rms: np.ndarray
 
 
 @dataclass
 class Fit:
     method: str
-    q_scan: np.ndarray
-    rms_scan: np.ndarray        # (curves, q)
-    results: list[Result] = field(default_factory=list)
-    note: str = ""              # why there is no model
+    results: list[Result]
+    scan: Scan | None = None
+    note: str = ""              # why there is no fit
 
     @property
     def ok(self) -> bool:
@@ -153,65 +78,42 @@ class Fit:
 
 class Fitter:
     def __init__(self, samples: list[Sample], config: dict):
-        fit, q = config["fit"], config["q"]
-        if fit["weight"] not in WEIGHTS:
-            raise ValueError(f"config.yaml fit.weight: '{fit['weight']}' – allowed: {', '.join(WEIGHTS)}")
-        if fit["target"] not in TARGETS:
-            raise ValueError(f"config.yaml fit.target: '{fit['target']}' – allowed: {', '.join(TARGETS)}")
-        self.samples, self.weight, self.target = samples, fit["weight"], fit["target"]
-        self.g_min, self.g_max = float(fit["g_min"]), float(fit["g_max"])
-        if not 0 < self.g_min < self.g_max:
-            raise ValueError("config.yaml fit: 0 < g_min < g_max needed")
-        self.field_max = _field_max(samples)
-        self.g_top = min(self.g_max, self.field_max) if np.isfinite(self.field_max) else self.g_max
-        if self.g_top <= self.g_min:
-            raise ValueError(f"the stress fields reach only g = {self.field_max:.3g}, not above "
-                             f"config.yaml fit.g_min = {self.g_min:g}")
-        self.grid = np.linspace(self.g_min, self.g_top, int(fit["points"]))
-        self.crack_g = crack_stresses(samples, self.g_min, self.g_top)
-        self.curves = load_curves(fit, self.grid) if self.target == FORMULA else crack_curve(self.crack_g, self.grid)
-        self.q_scan = np.arange(q["min"], q["max"] + q["step"] / 2, q["step"])
-        self._prepared, self._fits = {}, {}
+        fit = config["fit"]
+        self.samples, self.target, self.weight = samples, fit["target"], fit["weight"]
+        self.parameters: dict[str, Parameter] = config["parameters"]
+        self.free = [p for p in self.parameters.values() if p.free]
+        self.scan_points = int(fit["scan"])
+        self.sigma_min, self.sigma_max = float(fit["sigma_min"]), float(fit["sigma_max"])
+        self.field_max = field_max(samples)
+        self.sigma_top = min(self.sigma_max, self.field_max) if math.isfinite(self.field_max) else self.sigma_max
+        if self.sigma_top <= self.sigma_min:
+            raise ValueError(f"the stress fields reach only σ = {self.field_max:.3g}, not above "
+                             f"config.yaml fit.sigma_min = {self.sigma_min:g}")
+        self.grid = np.linspace(self.sigma_min, self.sigma_top, int(fit["points"]))
+        cracks = [crack_stresses(s, self.sigma_min, self.sigma_top) for s in samples]
+        self.crack_sigma = np.concatenate(cracks) if cracks else np.empty(0)     # the cracks in the range
+        self.crack_total = sum(len(s.cracks) for s in samples)                   # all cracks with a position
+        self.formula_curves = load_curves(fit.get("curves"), self.grid) if self.target == FORMULA else []
+        self._pools: dict[str, Pool] = {}
+        self._fits: dict[str, Fit] = {}
 
-    # ---------------------------------------------------------------- model curve
+    @property
+    def curves(self) -> list[Curve]:
+        """The curves of all data (names for the window, number of results)."""
+        if self.target == FORMULA:
+            return self.formula_curves
+        curve = crack_curve(self.crack_sigma, self.grid)       # the cracks do not depend on the pore stress
+        return [curve] if curve else []
 
-    def _ids(self, method: str) -> list[_Id]:
-        if method not in self._prepared:
-            ids = []
-            for sample in self.samples:
-                weights, gs = [], []
-                for image in sample.images:
-                    if image.ok:
-                        _, w, g = image.parts[image.method(method)]
-                        keep = (g >= self.g_min) & (g <= self.g_top) & (w > 0)
-                        weights.append(w[keep])
-                        gs.append(g[keep])
-                if weights and sum(len(w) for w in weights):
-                    w, g = np.concatenate(weights), np.concatenate(gs)
-                    order = np.argsort(g, kind="stable")
-                    w, g = w[order].astype(np.float64), g[order].astype(np.float64)
-                    ids.append(_Id(w, g, np.log(g), np.searchsorted(g, self.grid, side="right")))
-            self._prepared[method] = ids
-        return self._prepared[method]
+    def pool(self, method: str) -> Pool:
+        if method not in self._pools:
+            self._pools[method] = Pool(self.samples, method, self.grid)
+        return self._pools[method]
 
-    def model(self, q: float, method: str) -> np.ndarray | None:
-        """F_q on the grid (share 0..1), None without pores in the range."""
-        ids = self._ids(method)
-        if not ids:
-            return None
-        parts = []
-        for one in ids:
-            values = one.weight * np.exp(q * (one.log_g - one.log_g[-1]))   # scaled: no underflow
-            cumulative = np.concatenate([[0.0], np.cumsum(values)])
-            parts.append((cumulative[one.index], cumulative[-1], one.log_g[-1]))
-        if self.weight == "id":
-            return np.mean([c / total for c, total, _ in parts], axis=0)
-        top = max(scale for _, _, scale in parts)                   # common scale of all IDs
-        factor = [math.exp(q * (scale - top)) for _, _, scale in parts]
-        return sum(c * f for (c, _, _), f in zip(parts, factor)) / sum(t * f for (_, t, _), f in zip(parts, factor))
-
-    def _rms(self, q: float, curve: Curve, method: str) -> float:
-        return float(np.sqrt(np.mean((self.model(q, method) - curve.values) ** 2)))
+    def model(self, method: str, n: float, m: float) -> np.ndarray:
+        """F on the grid for all data at (n, m)."""
+        pool = self.pool(method)
+        return pool.curves(pool.prepare(pool.everything(), self.weight), n, m)[0]
 
     # ---------------------------------------------------------------- fit
 
@@ -219,67 +121,141 @@ class Fitter:
         return method in self._fits
 
     def fit(self, method: str) -> Fit:
+        """The fit of all data (cached per pore stress method)."""
         if method not in self._fits:
-            self._fits[method] = self._fit(method)
+            pool = self.pool(method)
+            note = self.problem(pool)
+            if note:
+                self._fits[method] = Fit(method, [], note=note)
+            else:
+                results, scan = self.fit_selection(pool, pool.everything(), keep_scan=True)
+                self._fits[method] = Fit(method, results, scan)
         return self._fits[method]
 
-    def _fit(self, method: str) -> Fit:
-        if not self.curves:
-            note = ("no curves in config.yaml fit.curves" if self.target == FORMULA
-                    else f"no crack origins in input with g in [{self.g_min:g}, {self.g_top:.3g}]")
-            return Fit(method, self.q_scan, np.empty((0, len(self.q_scan))), note=note)
-        if not self._ids(method):
-            return Fit(method, self.q_scan, np.empty((0, len(self.q_scan))),
-                       note=f"no pores with g in [{self.g_min:g}, {self.g_top:.3g}]")
-        models = np.array([self.model(q, method) for q in self.q_scan])         # (q, grid)
-        targets = np.array([c.values for c in self.curves])                     # (curves, grid)
-        rms = np.sqrt(np.mean((models[None, :, :] - targets[:, None, :]) ** 2, axis=2))
-        fit = Fit(method, self.q_scan, rms)
-        for k, curve in enumerate(self.curves):
-            best = int(np.argmin(rms[k]))
-            lo = self.q_scan[max(best - 1, 0)]
-            hi = self.q_scan[min(best + 1, len(self.q_scan) - 1)]
-            q = _golden(lambda value: self._rms(value, curve, method), lo, hi)
-            at_limit = best in (0, len(self.q_scan) - 1)
-            fit.results.append(Result(curve, q, self._rms(q, curve, method), at_limit))
-        return fit
+    def problem(self, pool: Pool) -> str:
+        """Why there is nothing to fit with all data, or ''."""
+        where = f"[{self.sigma_min:g}, {self.sigma_top:.3g}]"
+        if self.target == FORMULA and not self.formula_curves:
+            return "no curves in config.yaml fit.curves"
+        if self.target == CRACKS and pool.target(pool.everything()) is None:
+            return f"no crack origins in input with σ in {where}"
+        if not pool.has_pores():
+            return f"no pores with σ in {where}"
+        return ""
 
-
-def _field_max(samples: list[Sample]) -> float:
-    """The lowest of the highest stresses of the fields of all sections (each over its sample frame,
-    xi and zeta 0..1): up to there every section has stresses; nan without sections."""
-    tops, done = [], {}
-    axis = np.linspace(0.0, 1.0, FIELD_SAMPLES)
-    for sample in samples:
-        for image in sample.images:
-            if not image.ok:
-                continue
-            field = image.stress
-            if field.key not in done:
-                xs, zs = axis, axis
-                if field.grid_xi is not None:           # the maximum of a bilinear grid lies on a node
-                    xs = np.union1d(axis, np.clip(field.grid_xi, 0, 1))
-                    zs = np.union1d(axis, np.clip(field.grid_zeta, 0, 1))
-                xi, zeta = np.meshgrid(xs, zs)
-                done[field.key] = float(np.nanmax(field.evaluate(xi, zeta)))
-            tops.append(done[field.key])
-    return min(tops) if tops else math.nan
-
-
-def _golden(function, lo: float, hi: float) -> float:
-    """Minimum of a function on [lo, hi] (golden section search)."""
-    a, b = lo, hi
-    c, d = b - GOLDEN * (b - a), a + GOLDEN * (b - a)
-    fc, fd = function(c), function(d)
-    while b - a > TOLERANCE_Q:
-        if fc < fd:
-            b, d, fd = d, c, fc
-            c = b - GOLDEN * (b - a)
-            fc = function(c)
+    def fit_selection(self, pool: Pool, selection: Selection, start: list[Result] | None = None,
+                      keep_scan: bool = False) -> tuple[list[Result], Scan | None]:
+        """The fit of the selected data: one Result per curve (nan where nothing can be fitted)."""
+        if self.target == FORMULA:
+            curves = self.formula_curves
         else:
-            a, c, fc = c, d, fd
-            d = a + GOLDEN * (b - a)
-            fd = function(d)
-    q = (a + b) / 2
-    ends = [(function(lo), lo), (function(q), q), (function(hi), hi)]
-    return min(ends)[1]
+            crack = pool.target(selection)
+            curves = [crack] if crack else []
+        prepared = pool.prepare(selection, self.weight)
+        if not curves or prepared is None:
+            empty = curves or [Curve("no cracks", np.full(len(self.grid), np.nan), CRACKS)]
+            return [Result(c, math.nan, math.nan, math.nan) for c in empty], None
+        targets = np.array([c.values for c in curves])
+
+        def rms(units: np.ndarray) -> np.ndarray:
+            """RMS (curves, points) at the points (points, free parameters) in units."""
+            n, m = self._values(units)
+            model = pool.curves(prepared, n, m)
+            return np.sqrt(np.mean((model[None, :, :] - targets[:, None, :]) ** 2, axis=2))
+
+        lo = np.array([p.to_unit(p.min) for p in self.free])
+        hi = np.array([p.to_unit(p.max) for p in self.free])
+        scan = None
+        if start is not None and (len(start) != len(curves)
+                                  or not all(np.isfinite([r.value(p.name) for r in start for p in self.free]))):
+            start = None                                    # no usable start: scan as for all data
+        if not self.free:
+            starts = np.zeros((len(curves), 0))
+        elif start is None:
+            axes = [np.linspace(a, b, self.scan_points) for a, b in zip(lo, hi)]
+            points = np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, len(axes))
+            values = rms(points)                                            # (curves, points)
+            starts = points[np.nanargmin(values, axis=1)]
+            if keep_scan:
+                scan = Scan(tuple(p.name for p in self.free),
+                            tuple(np.array([p.from_unit(u) for u in a]) for p, a in zip(self.free, axes)),
+                            values.reshape(len(curves), *[len(a) for a in axes]))
+        else:
+            starts = np.array([[p.to_unit(r.value(p.name)) for p in self.free] for r in start])
+
+        results = []
+        for k, curve in enumerate(curves):
+            if self.free:
+                best, value = _refine(lambda u: rms(u)[k], starts[k], lo, hi, 1 / (self.scan_points - 1))
+            else:
+                best, value = starts[k], float(rms(starts[k][None, :])[k, 0])
+            n, m = self._values(best[None, :])
+            limit = tuple(p.name for p, u, a, b in zip(self.free, best, lo, hi)
+                          if min(u - a, b - u) < TOLERANCE * (b - a))
+            results.append(Result(curve, float(n[0]), float(m[0]), float(value), limit,
+                                  _undetermined(lambda u: rms(u)[k], best, value, self.free, lo, hi)))
+        return results, scan
+
+    def _values(self, units: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Points in units of the free parameters (points, free) -> n, m arrays (fixed ones filled in)."""
+        columns = {p.name: np.array([p.from_unit(u) for u in units[:, k]]) for k, p in enumerate(self.free)}
+        values = [columns.get(name, np.full(len(units), self.parameters[name].fixed)) for name in PARAMETERS]
+        return values[0], values[1]
+
+
+def _refine(function, start: np.ndarray, lo: np.ndarray, hi: np.ndarray, size: float):
+    """Minimum of function (points in units -> values) from start: Nelder-Mead in coordinates t = 0..1
+    over the range of every parameter, every simplex `size` wide (one scan step) around the current
+    point, restarted from its result while that still improves (a fresh simplex does not stop early
+    in a narrow valley). -> (point in units, value)."""
+    span = hi - lo
+
+    def scaled(t: np.ndarray) -> float:
+        return float(function((lo + np.clip(t, 0, 1) * span)[None, :])[0])
+
+    t = (np.asarray(start, dtype=np.float64) - lo) / span
+    value = scaled(t)
+    for _ in range(RESTARTS):
+        # first simplex: the point and one step along every axis (inwards at the edge of the range)
+        simplex = np.vstack([t] + [np.clip(t + size * np.eye(len(t))[k] * (1 if t[k] < 0.5 else -1), 0, 1)
+                                   for k in range(len(t))])
+        result = minimize(scaled, t, method="Nelder-Mead", bounds=[(0, 1)] * len(t),
+                          options={"initial_simplex": simplex, "xatol": TOLERANCE, "fatol": 1e-14,
+                                   "maxiter": 2000, "adaptive": len(t) > 1})
+        if not result.fun < value - 1e-14:
+            break
+        t, value = np.clip(result.x, 0, 1), float(result.fun)
+    return lo + t * span, value
+
+
+def _undetermined(function, best: np.ndarray, value: float, free: list[Parameter], lo: np.ndarray,
+                  hi: np.ndarray) -> tuple[str, ...]:
+    """Free parameters that can be moved to an end of their range (the others kept) with the RMS
+    rising by less than UNDETERMINED_RMS: the data does not fix them there."""
+    names = []
+    for k, parameter in enumerate(free):
+        # only the ends away from the best point (a minimum at the edge is "at the limit", not flat)
+        far = [end for end in (lo[k], hi[k]) if abs(end - best[k]) > TOLERANCE * 10 * (hi[k] - lo[k])]
+        if not far:
+            continue
+        ends = np.repeat(best[None, :], len(far), axis=0)
+        ends[:, k] = far
+        if np.nanmin(function(ends)) - value < UNDETERMINED_RMS:
+            names.append(parameter.name)
+    return tuple(names)
+
+
+def field_max(samples: list[Sample]) -> float:
+    """The highest stress of the stress field of the project over the sample frame (xi and zeta
+    0..1); nan without samples."""
+    fields = {sample.stress.key: sample.stress for sample in samples if sample.stress is not None}
+    tops = []
+    axis = np.linspace(0.0, 1.0, FIELD_SAMPLES)
+    for field in fields.values():
+        xs, zs = axis, axis
+        if field.grid_xi is not None:                   # the maximum of a bilinear grid lies on a node
+            xs = np.union1d(axis, np.clip(field.grid_xi, 0, 1))
+            zs = np.union1d(axis, np.clip(field.grid_zeta, 0, 1))
+        xi, zeta = np.meshgrid(xs, zs)
+        tops.append(float(np.nanmax(field.evaluate(xi, zeta))))
+    return min(tops) if tops else math.nan
