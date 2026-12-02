@@ -1,0 +1,142 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[ngerman]{babel}
+\usepackage{lmodern}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage[hidelinks]{hyperref}
+
+\newcommand{\I}{\mathcal{I}}
+\newcommand{\smin}{\sigma_{\min}}
+\newcommand{\stp}{\sigma_{\mathrm{top}}}
+
+\title{Fit der Weibull-Parameter $n$, $m$ an Anrissorte\\[2pt]
+\large Mathematische Formulierung (q fitter)}
+\author{}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\noindent
+Der Fit wird als Schätzproblem für eine Verteilung formuliert: Die Spannung am Anrissort ist eine
+Zufallsgröße, ihre Verteilung folgt aus den Poren der Proben, und $\theta=(n,m)$ wird so gewählt, dass
+diese Verteilung zu den gemessenen Anrissorten passt.
+
+\section{Grundannahme}
+
+Die Poren einer Probe werden in Teile $k$ zerlegt (je nach gewählter Porenspannung: ganze Poren,
+Zonen einer Pore oder einzelne Pixel). Teil $k$ hat die Fläche $w_k$ und die relative Spannung
+$\sigma_k$ aus dem Spannungsfeld. Ein Anriss entsteht an Porenmaterial, und zwar an Teil $k$ mit der
+Wahrscheinlichkeit
+\begin{equation}
+  P(\text{Anriss an Teil } k) \label{eq:p}
+  = \frac{w_k\, W_\theta(\sigma_k)}{\sum_l w_l\, W_\theta(\sigma_l)},
+\end{equation}
+\begin{equation}
+  W_\theta(\sigma) = 1-\exp\!\left[-\left(\frac{\sigma}{m}\right)^{n}\right],
+  \qquad \theta=(n,m).
+\end{equation}
+$W_\theta$ ist die Wahrscheinlichkeit, dass Porenmaterial bei der Spannung $\sigma$ einen Anriss
+auslöst (Weibull-Verteilungsfunktion, Form $n$, Skala $m$).
+
+Im Programm wird $W$ zusätzlich auf $W(1)=1$ normiert,
+\[
+  \tilde W_\theta(\sigma) = \frac{W_\theta(\sigma)}{W_\theta(1)} ,
+\]
+damit der Beitrag $\Phi=\sum w_k \tilde W_\theta(\sigma_k)/A_\text{Probe}$ eine anschauliche Größe
+ist. Für den Fit ist diese Konstante bedeutungslos, sie kürzt sich in allen folgenden Verhältnissen.
+
+\section{Modell-Verteilungsfunktion der Anrissspannung}
+
+Verglichen wird nur auf dem Bereich $\I=[\smin,\stp]$. Dabei ist $\stp$ das Minimum aus
+$\sigma_{\max}$ und der höchsten Spannung des Feldes. Die Anrissspannung $S$ hat dann,
+bedingt auf $S\in\I$, die Verteilungsfunktion
+\begin{equation}
+  F_\theta(s) = P(S\le s \mid S\in\I) \label{eq:F}
+  = \frac{\displaystyle\sum_{k:\ \smin\le\sigma_k\le s} w_k\, W_\theta(\sigma_k)}
+         {\displaystyle\sum_{k:\ \sigma_k\in\I} w_k\, W_\theta(\sigma_k)},
+  \qquad s\in\I .
+\end{equation}
+$F_\theta$ ist eine Treppenfunktion mit $F_\theta(\smin^-)=0$ und $F_\theta(\stp)=1$.
+
+\section{Beobachtung}
+
+Gemessen sind $N$ Anrissorte; über das Spannungsfeld des Projekts erhält jeder die Spannung
+$\sigma_i\in\I$, $i=1,\dots,N$ (Anrisse außerhalb von $\I$ oder ohne Lage werden nicht verwendet).
+Die empirische Verteilungsfunktion ist
+\begin{equation}
+  \hat F_N(s) = \frac{1}{N}\,\#\{\, i : \sigma_i \le s \,\}.
+\end{equation}
+Bei vorgegebenen Kurven (\texttt{fit.target: formula}) tritt an ihre Stelle die Kurve $C(s)$, auf
+$C(\smin)=0$ und $C(\stp)=1$ skaliert.
+
+\section{Schätzer}
+
+$\theta$ wird als Minimum-Distanz-Schätzer bestimmt, mit dem $L^2$-Abstand der
+Verteilungsfunktionen über $\sigma$:
+\begin{equation}
+  \hat\theta = \operatorname*{arg\,min}_{\theta\in\Theta}
+  \int_{\I} \bigl(F_\theta(s)-\hat F_N(s)\bigr)^2\, ds ,
+\end{equation}
+mit dem Parameterbereich $\Theta=[n_{\min},n_{\max}]\times[m_{\min},m_{\max}]$ (\texttt{config.yaml},
+\texttt{weibull}). Diskretisiert auf $J$ gleichmäßig verteilten Stützstellen $s_j\in\I$
+(\texttt{fit.points}) ist das der minimierte RMS-Abstand
+\begin{equation}
+  \operatorname{RMS}(\theta) = \sqrt{\frac{1}{J}\sum_{j=1}^{J}\bigl(F_\theta(s_j)-\hat F_N(s_j)\bigr)^2 } .
+\end{equation}
+Das Verfahren ist mit dem Cramér--von-Mises-Abstand verwandt, integriert aber über $ds$ statt über
+$d\hat F_N$. Numerisch: Rastersuche über $\Theta$, danach Nelder--Mead vom besten Rasterpunkt aus.
+
+\section{Mehrere Proben}
+
+Bei \texttt{fit.weight: none} läuft die Summe in~\eqref{eq:F} über alle Porenteile aller Schnitte aller
+Proben. Bei \texttt{fit.weight: cracks} hat jede Probe (ID) ihre eigene Verteilung
+$F_\theta^{(\mathrm{ID})}$ nach~\eqref{eq:F}, nur aus ihren Poren gebildet, und das Modell ist eine
+Mischverteilung mit der Zahl $k_\mathrm{ID}$ ihrer Anrisse in $\I$ als Gewicht:
+\begin{equation}
+  F_\theta(s) = \frac{\sum_\mathrm{ID} k_\mathrm{ID}\, F_\theta^{(\mathrm{ID})}(s)}
+                     {\sum_\mathrm{ID} k_\mathrm{ID}} .
+\end{equation}
+Anriss- und Porenkurve setzen sich so aus denselben Proben in denselben Anteilen zusammen.
+
+\section{Identifizierbarkeit}
+
+Beide Parameter sind nur bestimmbar, wenn der Übergang der Weibull-Kurve in $\I$ liegt:
+
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+Lage von $m$ & Verhalten auf $\I$ & bestimmbar \\
+\midrule
+$m \gg 1$ & $W_\theta(\sigma)\propto\sigma^{n}$, $F_\theta$ hängt nur von $n$ ab & nur $n$ \\
+$m \ll \smin$ & $W_\theta(\sigma)\approx 1$, $F_\theta$ hängt von keinem ab & keiner \\
+$m$ etwa in $\I$ & Übergang sichtbar & beide, gekoppelt \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\noindent
+Die Kopplung zeigt sich als langes, schräges Tal in $\operatorname{RMS}(n,m)$.
+
+\section{Alternative: Maximum Likelihood}
+
+Das Modell~\eqref{eq:p} ist bereits ein Wahrscheinlichkeitsmodell für die einzelnen Anrisse. Wird $\I$ in
+Klassen $b$ eingeteilt, ist der Vektor der Anrisszahlen $(N_b)$ multinomialverteilt mit
+\begin{equation}
+  p_b(\theta) = \frac{\sum_{k:\ \sigma_k\in b} w_k\, W_\theta(\sigma_k)}
+                     {\sum_{k:\ \sigma_k\in\I} w_k\, W_\theta(\sigma_k)},
+\end{equation}
+\begin{equation}
+  \log L(\theta) = \sum_b N_b \log p_b(\theta),
+  \qquad
+  \hat\theta_\mathrm{ML} = \operatorname*{arg\,max}_{\theta\in\Theta}\ \log L(\theta).
+\end{equation}
+Im Gegensatz zum RMS-Abstand, bei dem nur die Form der Kurve zählt, geht hier die Zahl der Anrisse
+direkt in die Unsicherheit ein, z.\,B. über Konfidenzbereiche aus dem Profil
+$2\,[\log L(\hat\theta)-\log L(\theta)]\le\chi^2_{2;\,0.95}$. Im q fitter ist das nicht umgesetzt; die
+Streuung von $\hat\theta$ wird dort mit dem Bootstrap (\texttt{stability\_main.py}) geschätzt.
+
+\end{document}
