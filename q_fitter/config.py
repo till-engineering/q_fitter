@@ -18,7 +18,7 @@ METHODS = ("area", "centroid", "max", "mean")   # pore stress methods of q_fitte
 TARGETS = ("formula", "cracks")                 # what the parameters are fitted to (fit.py)
 FORMULA, CRACKS = TARGETS
 WEIGHTS = ("none", "cracks")                    # how the IDs count in the model curve (pool.py)
-PARAMETERS = ("n", "m")                         # the parameters of W(σ) (model.py)
+PARAMETERS = ("k", "lambda")                    # the parameters of W(σ): shape k, scale λ (model.py)
 
 
 @dataclass(frozen=True)
@@ -52,14 +52,14 @@ def resolve(path) -> Path:
 
 
 REQUIRED = (                                    # keys read by the code (a missing one: clear message)
-    "input.pores_dir", "input.cracks_dir", "input.stress_fields_dir", "input.stress_field",
+    "input.pores_dir", "input.cracks_dir", "input.stress_fields_dir", "input.stress_field", "input.pictures_dir",
     "stress.pore_stress",
     *(f"weibull.{p}.{key}" for p in PARAMETERS for key in ("min", "max", "log", "start", "fixed")),
     "weibull.slider_steps",
     "fit.target", "fit.weight", "fit.sigma_min", "fit.sigma_max", "fit.points", "fit.scan", "fit.panel_height_px",
     "plot.top", "plot.numbered", "plot.red_top", "plot.picture_labels", "plot.pareto_min_px",
     "plot.pareto_min_share", "plot.max_height_ratio", "plot.min_height_px", "plot.picture_scale",
-    "plot.picture_min_px", "plot.picture_margin", "plot.font_size",
+    "plot.picture_min_px", "plot.picture_margin", "plot.font_size", "plot.pi_factor",
     "output.plots_dir", "output.dpi",
     "geometry.tolerance_percent", "geometry.wedge_max_deg", "geometry.output_dir", "geometry.plot_height_px",
 )
@@ -88,6 +88,10 @@ def load_config() -> dict:
     if not str(config["input"].get("stress_field") or "").strip():
         raise ValueError("config.yaml input.stress_field: the stress field of the project is needed "
                          "(file name in input.stress_fields_dir without .yaml)")
+    pictures_dir = config["input"]["pictures_dir"]
+    if pictures_dir is not None and str(pictures_dir).strip() and not resolve(pictures_dir).is_dir():
+        raise ValueError(f"config.yaml input.pictures_dir: folder {resolve(pictures_dir)} does not exist "
+                         f"(null = the paths in images.json)")
     fit = config["fit"]
     _allowed(fit["target"], TARGETS, "fit.target")
     _allowed(fit["weight"], WEIGHTS, "fit.weight")
@@ -102,7 +106,7 @@ def load_config() -> dict:
 
 
 def load_parameters(weibull: dict) -> dict[str, Parameter]:
-    """weibull.n, weibull.m of config.yaml -> Parameter (checked: 0 < min < max, start and fixed inside)."""
+    """weibull.k, weibull.lambda of config.yaml -> Parameter (checked: 0 < min < max, start and fixed inside)."""
     parameters = {}
     for name in PARAMETERS:
         entry = weibull[name]
@@ -110,7 +114,7 @@ def load_parameters(weibull: dict) -> dict[str, Parameter]:
         start, fixed = float(entry["start"]), entry.get("fixed")
         where = f"config.yaml weibull.{name}"
         if not 0 < low < high:
-            raise ValueError(f"{where}: 0 < min < max needed (W(σ) needs n > 0 and m > 0)")
+            raise ValueError(f"{where}: 0 < min < max needed (W(σ) needs k > 0 and λ > 0)")
         if not low <= start <= high:
             raise ValueError(f"{where}.start = {start:g} outside [{low:g}, {high:g}]")
         if fixed is not None:

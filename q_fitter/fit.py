@@ -1,11 +1,11 @@
-"""Fit of the Weibull parameters n, m to the measured crack curves (FIT.md).
+"""Fit of the Weibull parameters k (shape), λ (scale) to the measured crack curves (FIT.md).
 
-    contribution of a pore part = w · W(σ),   W(σ) = (1 - exp(-(σ/m)^n)) / (1 - exp(-(1/m)^n))
+    contribution of a pore part = w · W(σ),   W(σ) = (1 - exp(-(σ/λ)^k)) / (1 - exp(-(1/λ)^k))
 
 Model curve: share of Σ w W(σ) of the pores at a stress <= σ, counting only parts in [sigma_min,
 sigma_top]; fit.weight = none: all pores of all IDs pooled, cracks: the curve of every ID weighted by
 the number of its cracks (pool.py). Target (config.yaml fit.target): the curves
-of fit.curves, or the crack origins of the input directly. Fitted per curve: the (n, m) with the
+of fit.curves, or the crack origins of the input directly. Fitted per curve: the (k, λ) with the
 smallest RMS distance between model and curve on fit.points evenly spaced stresses. A parameter with
 config.yaml weibull.<name>.fixed is held at that value; with both fixed nothing is fitted (the RMS at
 the fixed point is shown).
@@ -18,7 +18,7 @@ Search (the same for the window, the stability and the influence analysis – Fi
      combination
   2. refinement from the best scan point: Nelder-Mead (scipy) in coordinates where every free
      parameter runs from 0 to 1 over its range, bounded to the range, restarted until it no longer
-     improves (a simplex follows the long, slanted valley that n and m form together, which a search
+     improves (a simplex follows the long, slanted valley that k and λ form together, which a search
      along the axes only crawls along)
 Started from a known result (start=...), step 1 is skipped: used for the influence of single pores,
 where leaving one pore out moves the minimum only a little.
@@ -45,15 +45,15 @@ UNDETERMINED_RMS = 1e-4     # a parameter that reaches an end of its range with 
 @dataclass
 class Result:
     curve: Curve
-    n: float                    # nan: no fit (no data)
-    m: float
+    k: float                    # nan: no fit (no data)
+    lam: float                  # λ (parameter name 'lambda', a Python keyword)
     rms: float                  # RMS distance (share 0..1)
     at_limit: tuple[str, ...] = ()      # free parameters at the edge of their range
     undetermined: tuple[str, ...] = ()  # free parameters that can go to an end of their range at about
-                                        # the same RMS (e.g. m for W = σ^n): their value means nothing
+                                        # the same RMS (e.g. λ for W = σ^k): their value means nothing
 
     def value(self, name: str) -> float:
-        return getattr(self, name)
+        return self.lam if name == "lambda" else getattr(self, name)
 
 
 @dataclass
@@ -110,10 +110,10 @@ class Fitter:
             self._pools[method] = Pool(self.samples, method, self.grid)
         return self._pools[method]
 
-    def model(self, method: str, n: float, m: float) -> np.ndarray:
-        """F on the grid for all data at (n, m)."""
+    def model(self, method: str, k: float, lam: float) -> np.ndarray:
+        """F on the grid for all data at (k, λ)."""
         pool = self.pool(method)
-        return pool.curves(pool.prepare(pool.everything(), self.weight), n, m)[0]
+        return pool.curves(pool.prepare(pool.everything(), self.weight), k, lam)[0]
 
     # ---------------------------------------------------------------- fit
 
@@ -159,8 +159,8 @@ class Fitter:
 
         def rms(units: np.ndarray) -> np.ndarray:
             """RMS (curves, points) at the points (points, free parameters) in units."""
-            n, m = self._values(units)
-            model = pool.curves(prepared, n, m)
+            k, lam = self._values(units)
+            model = pool.curves(prepared, k, lam)
             return np.sqrt(np.mean((model[None, :, :] - targets[:, None, :]) ** 2, axis=2))
 
         lo = np.array([p.to_unit(p.min) for p in self.free])
@@ -184,20 +184,20 @@ class Fitter:
             starts = np.array([[p.to_unit(r.value(p.name)) for p in self.free] for r in start])
 
         results = []
-        for k, curve in enumerate(curves):
+        for i, curve in enumerate(curves):
             if self.free:
-                best, value = _refine(lambda u: rms(u)[k], starts[k], lo, hi, 1 / (self.scan_points - 1))
+                best, value = _refine(lambda u: rms(u)[i], starts[i], lo, hi, 1 / (self.scan_points - 1))
             else:
-                best, value = starts[k], float(rms(starts[k][None, :])[k, 0])
-            n, m = self._values(best[None, :])
+                best, value = starts[i], float(rms(starts[i][None, :])[i, 0])
+            k, lam = self._values(best[None, :])
             limit = tuple(p.name for p, u, a, b in zip(self.free, best, lo, hi)
                           if min(u - a, b - u) < TOLERANCE * (b - a))
-            results.append(Result(curve, float(n[0]), float(m[0]), float(value), limit,
-                                  _undetermined(lambda u: rms(u)[k], best, value, self.free, lo, hi)))
+            results.append(Result(curve, float(k[0]), float(lam[0]), float(value), limit,
+                                  _undetermined(lambda u: rms(u)[i], best, value, self.free, lo, hi)))
         return results, scan
 
     def _values(self, units: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """Points in units of the free parameters (points, free) -> n, m arrays (fixed ones filled in)."""
+        """Points in units of the free parameters (points, free) -> k, λ arrays (fixed ones filled in)."""
         columns = {p.name: np.array([p.from_unit(u) for u in units[:, k]]) for k, p in enumerate(self.free)}
         values = [columns.get(name, np.full(len(units), self.parameters[name].fixed)) for name in PARAMETERS]
         return values[0], values[1]

@@ -1,8 +1,8 @@
-"""Stability of the fitted Weibull parameters n, m, without window (maths: q_fitter/stability.py):
+"""Stability of the fitted Weibull parameters k, λ, without window (maths: q_fitter/stability.py):
 
   runs        the data is drawn again at random many times (bootstrap, or exclude a random share;
-              by ID, by section or both) and n, m are fitted for every draw
-  influence   every ID and the largest pores are left out one by one and n, m fitted again: which ID,
+              by ID, by section or both) and k, λ are fitted for every draw
+  influence   every ID and the largest pores are left out one by one and k, λ fitted again: which ID,
               which pore determines the parameters most (Paretos)
 
 Every fit is the fit of the window (Fitter.fit_selection). Settings: stability.yaml (input, target,
@@ -34,7 +34,7 @@ def main() -> int:
     method = settings["pore_stress"]
     names = [p.name for p in fitter.free]
     if not names:
-        print("both parameters are fixed in config.yaml (weibull.n.fixed, weibull.m.fixed) – nothing to analyse")
+        print("both parameters are fixed in config.yaml (weibull.k.fixed, weibull.lambda.fixed) – nothing to analyse")
         return 1
     full = fitter.fit(method)
     if not full.ok:
@@ -92,7 +92,7 @@ def main() -> int:
 
     print()
     for result in full.results:
-        print(f"{result.curve.name}: n = {result.n:.4g}, m = {result.m:.4g}, RMS {100 * result.rms:.2f} %"
+        print(f"{result.curve.name}: k = {result.k:.4g}, λ = {result.lam:.4g}, RMS {100 * result.rms:.2f} %"
               + (f"  (at the edge of the range: {', '.join(result.at_limit)})" if result.at_limit else "")
               + (f"  (not determined by the data: {', '.join(result.undetermined)})" if result.undetermined else ""))
     if runs:

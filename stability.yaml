@@ -1,15 +1,15 @@
-# Stability of the fitted Weibull parameters n, m (stability_main.py, no window) – the settings of this
+# Stability of the fitted Weibull parameters k, λ (stability_main.py, no window) – the settings of this
 # script only. Input, target (fit.target: formula curves or the crack origins), σ range, parameter
 # ranges and fixed parameters (weibull) come from config.yaml; every fit is the fit of the window.
 # Paths are relative to the project folder (or absolute).
 
 pore_stress: run          # stress of a pore: run (as in the Pore_Detection run), area, centroid, max, mean
 
-# ---- runs: the data drawn again at random, n, m fitted for every draw
+# ---- runs: the data drawn again at random, k, λ fitted for every draw
 mode: exclude             # exclude   = per run leave out a random share of the units (keep_fraction is kept)
-                          #             and fit to the rest -> how much n, m depend on which samples are in
+                          #             and fit to the rest -> how much k, λ depend on which samples are in
                           # bootstrap = per run draw as many units as there are, with replacement, and fit
-                          #             -> spread of n, m = uncertainty of the fit of all data (confidence interval)
+                          #             -> spread of k, λ = uncertainty of the fit of all data (confidence interval)
                           # with fit.target = cracks the cracks of the IDs left out are left out, too
 
 unit: image               # what is left out / drawn:
@@ -24,10 +24,10 @@ keep_fraction: 0.8        # mode exclude: share of the units kept (the rest is l
 seed: 1                   # random seed (same seed = same result); null = new draws every start
 confidence: 95            # confidence interval in % (percentiles of the runs)
 
-# ---- influence: which ID, which pore determines n, m most (Paretos, no random)
+# ---- influence: which ID, which pore determines k, λ most (Paretos, no random)
 influence:
-  pores: 100              # the pores with the largest contribution A·W(σ) at the fitted n, m are left out one
-                          # by one and n, m fitted again (0 = no pores); every ID is always left out once
+  pores: 100              # the pores with the largest contribution A·W(σ) at the fitted k, λ are left out one
+                          # by one and k, λ fitted again (0 = no pores); every ID is always left out once
   top: 25                 # bars per Pareto (IDs and pores)
 
 output_dir: output/stability   # stability_<mode>_<unit>_<pore stress>_weight-<weight>.xlsx + .png + _influence_<curve>.png

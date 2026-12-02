@@ -64,6 +64,7 @@ class SamplePlot:
         self.figure, self.sample = figure, sample
         self.top, self.font, self.labels = plot["top"], plot["font_size"], plot["picture_labels"]
         self.numbered, self.red = plot["numbered"], plot["red_top"]
+        self.pi_factor = float(plot["pi_factor"])       # display only: π under a picture = Φ · pi_factor
         if self.labels not in ("rank", "pore"):
             raise ValueError(f"config.yaml plot.picture_labels: '{self.labels}' – allowed: rank, pore")
         self.share, self.pareto_px = plot["pareto_min_share"], plot["pareto_min_px"]
@@ -204,17 +205,16 @@ class SamplePlot:
             if _ == 0:
                 _shrink_to(self.bars._left_title, right - pad - 5 * font, renderer)
 
-    # ---------------------------------------------------------------- per n, m
+    # ---------------------------------------------------------------- per k, λ
 
-    def set_parameters(self, n: float, m: float, method: str = RUN) -> None:
+    def set_parameters(self, k: float, lam: float, method: str = RUN) -> None:
         """Pareto as an overlay of the Paretos of the sections: at rank r the r-th largest pore of
         every section, bars side by side in the order of the sections (always A first, then B, …);
         share = share of the sum of ITS section, one cumulative line per section."""
         if not self.ok:
             return
-        per_image = [image.contributions(n, m, method) for image in self.images]
+        per_image = [image.contributions(k, lam, method) for image in self.images]
         totals = np.array([w.sum() for w in per_image])
-        area = sum(image.sample_area_px2 for image in self.images)
         usable = [len(w) > 0 and np.isfinite(t) and t > 0 for w, t in zip(per_image, totals)]
         orders = [np.argsort(w)[::-1][:self.top] if ok else np.array([], int) for w, ok in zip(per_image, usable)]
 
@@ -230,13 +230,13 @@ class SamplePlot:
                 tops = f"top {five} = {cumulative[five - 1]:.0f} %  ·  top {len(order)} = {cumulative[-1]:.0f} %"
             else:
                 tops = "no pore contributes"
-            info.set_text(f"Φ = {total / image.sample_area_px2:.4g}  ·  {len(w)} pores\n{tops}\n"
+            info.set_text(f"π = {total / image.sample_area_px2 * self.pi_factor:.4g}  ·  {len(w)} pores\n{tops}\n"
                           f"{image.info}  ·  {used}{differs}")
 
         self.bars.cla()
         self.line.cla()
         methods = sorted({image.method(method) for image in self.images})
-        title = (f"n = {n:.4g}, m = {m:.4g}    Φ (ID) = {totals.sum() / area:.4g}\n"
+        title = (f"k = {k:.4g}, λ = {lam:.4g}\n"
                  f"{len(self.images)} sections  ·  {', '.join(methods)}")
         self.bars.set_title(title, loc="left", fontsize="medium", linespacing=1.3)
         ranks = max(len(order) for order in orders)

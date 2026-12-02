@@ -3,7 +3,7 @@ sigma_top] of all sections, and the crack stresses of every ID. Fit, stability a
 analysis all compute the model from here, through the same two functions (prepare, curves), with a
 Selection saying which data is in.
 
-The model curve for (n, m) is a weighted mean of normalized pore curves ("rows"):
+The model curve for (k, λ) is a weighted mean of normalized pore curves ("rows"):
 
     F(s) = Σ_r a_r F_r(s) / Σ_r a_r,     F_r(s) = Σ_{k in r, σ_k <= s} w_k W(σ_k) / Σ_{k in r} w_k W(σ_k)
 
@@ -18,7 +18,7 @@ Speed: the parts (with 'area' every pore pixel) are summed once into fine bins: 
 interval of the comparison grid, aligned with it, so a part is counted at exactly the same grid
 points as without bins. Per row and bin Σ w and Σ w σ are kept; W is taken at the weighted mean σ.
 The error of that (W curved within a bin of width (sigma_top - sigma_min) / 3200) is below 1e-5 of a
-contribution for n up to 100 – far below anything visible – and a fit then costs the same for a
+contribution for k up to 100 – far below anything visible – and a fit then costs the same for a
 million parts as for a thousand. Only the occupied (row, bin) pairs are evaluated.
 """
 
@@ -219,17 +219,17 @@ class Pool:
         return Prepared(weight, moment / weight, starts, key[starts], row_starts, row_sizes, row_a, id_a,
                         pooled_a, totals)
 
-    def curves(self, prepared: Prepared, n, m) -> np.ndarray:
-        """Model curves F on the grid for the parameter points (n[k], m[k]): (k, grid points)."""
-        n, m = np.atleast_1d(np.asarray(n, dtype=np.float64)), np.atleast_1d(np.asarray(m, dtype=np.float64))
+    def curves(self, prepared: Prepared, k, lam) -> np.ndarray:
+        """Model curves F on the grid for the parameter points (k[i], λ[i]): (i, grid points)."""
+        k, lam = np.atleast_1d(np.asarray(k, dtype=np.float64)), np.atleast_1d(np.asarray(lam, dtype=np.float64))
         points, rows = len(self.grid), len(prepared.row_weight)
-        out = np.empty((len(n), points))
+        out = np.empty((len(k), points))
         log_weight = np.log(prepared.weight)
-        for start in range(0, len(n), CHUNK):
+        for start in range(0, len(k), CHUNK):
             part = slice(start, start + CHUNK)
             # w W(σ) scaled by the largest value of its row (only ratios within a row count): no
-            # underflow to 0/0 for large n or σ far below 1
-            logs = log_weight + log_weibull(prepared.sigma[None, :], n[part, None], m[part, None])
+            # underflow to 0/0 for large k or σ far below 1
+            logs = log_weight + log_weibull(prepared.sigma[None, :], k[part, None], lam[part, None])
             row_max = np.maximum.reduceat(logs, prepared.row_starts, axis=1)
             values = np.exp(logs - np.repeat(row_max, prepared.row_sizes, axis=1))
             per_key = np.add.reduceat(values, prepared.starts, axis=1)
@@ -249,8 +249,8 @@ class Pool:
 
     # ---------------------------------------------------------------- pores
 
-    def pore_contributions(self, n: float, m: float, weighting: str) -> list[tuple[int, int, float]]:
-        """(section, pore, share of the pore in the model at (n, m)) of every pore with parts in the
+    def pore_contributions(self, k: float, lam: float, weighting: str) -> list[tuple[int, int, float]]:
+        """(section, pore, share of the pore in the model at (k, λ)) of every pore with parts in the
         range, largest first – the candidates of the influence analysis. none: w W(σ) of the pore /
         Σ of all; cracks: its share in its ID's curve × weight of the ID (+ its share in the pooled
         curve × weight of that)."""
@@ -258,19 +258,19 @@ class Pool:
         if prepared is None:
             return []
         # w W(σ) scaled by the largest W of all parts (only ratios count): no underflow to 0/0
-        top = max((float(log_weibull(p.sigma, n, m).max()) for p in self._parts if len(p.pore)), default=0.0)
-        values = [np.bincount(p.pore, weights=p.weight * np.exp(log_weibull(p.sigma, n, m) - top))
+        top = max((float(log_weibull(p.sigma, k, lam).max()) for p in self._parts if len(p.pore)), default=0.0)
+        values = [np.bincount(p.pore, weights=p.weight * np.exp(log_weibull(p.sigma, k, lam) - top))
                   if len(p.pore) else np.empty(0) for p in self._parts]
         all_total = sum(v.sum() for v in values)
         id_total = np.zeros(len(self.ids))
-        for k, v in enumerate(values):
-            id_total[self.section_id[k]] += v.sum()
+        for s, v in enumerate(values):
+            id_total[self.section_id[s]] += v.sum()
         pores = []
-        for k, v in enumerate(values):
-            own = self.section_id[k]
+        for s, v in enumerate(values):
+            own = self.section_id[s]
             for pore in np.flatnonzero(v > 0):
                 share = prepared.pooled_weight * v[pore] / all_total
                 if prepared.id_weight[own] > 0:
                     share += prepared.id_weight[own] * v[pore] / id_total[own]
-                pores.append((k, int(pore), float(share)))
+                pores.append((s, int(pore), float(share)))
         return sorted(pores, key=lambda item: -item[2])

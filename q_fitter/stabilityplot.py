@@ -2,7 +2,7 @@
 
 runs        per curve and free parameter: the value of every run over its rank (runs sorted by the
             value = column rank_<parameter> of the Excel), mean and median; with two free parameters
-            also n against m of every run (shows whether they move together)
+            also k against λ of every run (shows whether they move together)
 influence   per curve one figure, Paretos of the change of every free parameter when one ID (left)
             or one pore (right) is left out: bars |Δ| largest first (colour = direction), line =
             cumulative share of Σ|Δ| of all IDs / all tested pores

@@ -17,7 +17,7 @@ from q_fitter.config import PROJECT_DIR, RUN, load_config
 from q_fitter.data import load_all
 from q_fitter.fit import Fitter
 
-from .synthetic_project import TRUE_M, TRUE_N, make_project
+from .synthetic_project import TRUE_LAMBDA, TRUE_K, make_project
 
 METHODS = (RUN, "area", "centroid", "max", "mean")
 
@@ -81,13 +81,13 @@ def test_crack_counts(project, samples):
 
 @pytest.mark.parametrize("weight", ["none", "cracks"])
 def test_fit_finds_truth(samples, weight):
-    """Cracks drawn ∝ W(σ) of the pore pixels at (TRUE_N, TRUE_M): the fit with 'area' finds them
+    """Cracks drawn ∝ W(σ) of the pore pixels at (TRUE_K, TRUE_LAMBDA): the fit with 'area' finds them
     (600 cracks: within a few percent)."""
     config = load_config()
     config["fit"]["weight"] = weight
     (result,) = Fitter(samples, config).fit("area").results
-    assert result.n == pytest.approx(TRUE_N, rel=0.15)
-    assert result.m == pytest.approx(TRUE_M, rel=0.15)
+    assert result.k == pytest.approx(TRUE_K, rel=0.15)
+    assert result.lam == pytest.approx(TRUE_LAMBDA, rel=0.15)
     assert not result.at_limit and not result.undetermined
 
 
@@ -98,7 +98,7 @@ def test_fit_every_method(samples, method, weight):
     config["fit"]["weight"] = weight
     fit = Fitter(samples, config).fit(method)
     assert fit.ok, fit.note
-    assert all(np.isfinite([r.n, r.m, r.rms]).all() for r in fit.results)
+    assert all(np.isfinite([r.k, r.lam, r.rms]).all() for r in fit.results)
 
 
 def test_fit_formula_target(samples):
@@ -165,7 +165,7 @@ def test_window_and_save(project, qt_app):
     window.redraw_visible()
     window._to_fit()
     (result,) = window.fitter.fit("run").results
-    assert window.parameters == (pytest.approx(result.n, abs=1e-4), pytest.approx(result.m, abs=1e-4))
+    assert window.parameters == (pytest.approx(result.k, abs=1e-4), pytest.approx(result.lam, abs=1e-4))
     for index in range(window.method.count()):                 # every pore stress method draws
         window.method.setCurrentIndex(index)
         window.redraw_visible()
@@ -198,8 +198,8 @@ def test_geometry(project, qt_app):
 @pytest.mark.parametrize("change, message", [
     (lambda c: c["fit"].update(weight="ids"), "fit.weight"),
     (lambda c: c["fit"].update(target="cracks2"), "fit.target"),
-    (lambda c: c["weibull"]["n"].update(min=0), "weibull.n"),
-    (lambda c: c["weibull"]["m"].update(fixed=100), "weibull.m.fixed"),
+    (lambda c: c["weibull"]["k"].update(min=0), "weibull.k"),
+    (lambda c: c["weibull"]["lambda"].update(fixed=100), "weibull.lambda.fixed"),
     (lambda c: c["input"].update(stress_field=""), "input.stress_field"),
     (lambda c: c["fit"].update(sigma_min=1.2), "sigma_min"),
 ])

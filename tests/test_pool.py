@@ -29,26 +29,26 @@ def parts_of(samples, method, skip=None):
     return per_id
 
 
-def exact_curve(weight, sigma, n, m):
-    values = weight * weibull(sigma, n, m)
+def exact_curve(weight, sigma, k, lam):
+    values = weight * weibull(sigma, k, lam)
     return np.array([values[sigma <= g].sum() for g in GRID]) / values.sum()
 
 
-def exact_model(samples, method, n, m, skip=None):
+def exact_model(samples, method, k, lam, skip=None):
     """F pooled over all parts, without bins."""
     per_id = parts_of(samples, method, skip)
-    return exact_curve(np.concatenate([w for w, _ in per_id]), np.concatenate([s for _, s in per_id]), n, m)
+    return exact_curve(np.concatenate([w for w, _ in per_id]), np.concatenate([s for _, s in per_id]), k, lam)
 
 
-def model(pool, selection, n, m, weighting="none"):
-    return pool.curves(pool.prepare(selection, weighting), n, m)[0]
+def model(pool, selection, k, lam, weighting="none"):
+    return pool.curves(pool.prepare(selection, weighting), k, lam)[0]
 
 
 @pytest.mark.parametrize("method", ["area", "mean"])
-@pytest.mark.parametrize("n, m", [(1, 10), (10, 1), (40, 0.6), (60, 0.05), (5, 20)])
-def test_binned_equals_exact(samples, method, n, m):
+@pytest.mark.parametrize("k, lam", [(1, 10), (10, 1), (40, 0.6), (60, 0.05), (5, 20)])
+def test_binned_equals_exact(samples, method, k, lam):
     pool = Pool(samples, method, GRID)
-    assert np.max(np.abs(model(pool, pool.everything(), n, m) - exact_model(samples, method, n, m))) < 1e-6
+    assert np.max(np.abs(model(pool, pool.everything(), k, lam) - exact_model(samples, method, k, lam))) < 1e-6
 
 
 def test_without_id(samples):

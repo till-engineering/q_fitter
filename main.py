@@ -1,6 +1,6 @@
 """q fitter: shows the critical pores (Pareto of A·W(σ), Weibull W) of every section of every ID with
-one control per parameter (n, m) for all; the crack origins of the Fatigue_crack_labeler are drawn on
-the samples, and n, m are fitted to the measured crack curves.
+one control per parameter (k, λ) for all; the crack origins of the Fatigue_crack_labeler are drawn on
+the samples, and k, λ are fitted to the measured crack curves.
 All settings: config.yaml. Start: .venv\\Scripts\\python main.py
 """
 

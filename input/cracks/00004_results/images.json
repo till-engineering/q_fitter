@@ -1,0 +1,66 @@
+{
+ "image": [
+  "00004_synth_007"
+ ],
+ "path": [
+  "E:\\Arbeit\\data_for_q_fitter\\Images_fatigue_crack\\00004\\synth_007.png"
+ ],
+ "height_px": [
+  1000
+ ],
+ "width_px": [
+  1000
+ ],
+ "pixel_size_um": [
+  1.4814814814814814
+ ],
+ "scale_label": [
+  "200 μm"
+ ],
+ "scale_bar_px": [
+  [
+   958,
+   966,
+   849,
+   984
+  ]
+ ],
+ "scale_box_px": [
+  [
+   951,
+   991,
+   842,
+   991
+  ]
+ ],
+ "scale_note": [
+  ""
+ ],
+ "frame_origin_px": [
+  [
+   952.0085539521297,
+   94.90104236816143
+  ]
+ ],
+ "frame_angle_deg": [
+  3.756392116044486
+ ],
+ "frame_thickness_px": [
+  808.1869490694392
+ ],
+ "frame_thickness_um": [
+  1197.3139986213912
+ ],
+ "frame_length_px": [
+  802.7995296942748
+ ],
+ "frame_length_um": [
+  1189.3326365841108
+ ],
+ "frame_wedge_deg": [
+  0.11282901782596656
+ ],
+ "frame_note": [
+  ""
+ ]
+}

@@ -1,9 +1,9 @@
-"""Main window: on top one control per Weibull parameter (n, m: slider + number field) and one pore
+"""Main window: on top one control per Weibull parameter (k, λ: slider + number field) and one pore
 stress switch for all IDs, below all IDs, each ID one plot over the full width (Pareto of all its
 sections + the pictures of all its sections). The plot height follows from the width (pictures as
 large as possible, at most max_height_ratio of the visible height). Only the plots in view are
 redrawn when a parameter changes (the others when they are scrolled into view). On top (button
-"Fit"): the fit of n, m to the measured crack curves (FIT.md); "→ fit" puts the controls on the fitted
+"Fit"): the fit of k, λ to the measured crack curves (FIT.md); "→ fit" puts the controls on the fitted
 values of the chosen curve. "Save plots" writes every plot as shown to output.plots_dir."""
 
 import math
@@ -43,19 +43,19 @@ class Canvas(FigureCanvasQTAgg):
         self.setMinimumSize(1, 1)                   # width follows the window (no horizontal scrolling)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.font_size = config["plot"]["font_size"]
-        self.drawn = None                           # (n, m, method) of the last drawing
+        self.drawn = None                           # (k, λ, method) of the last drawing
 
-    def show_parameters(self, n: float, m: float, method: str) -> None:
-        if self.drawn == (n, m, method):
+    def show_parameters(self, k: float, lam: float, method: str) -> None:
+        if self.drawn == (k, lam, method):
             return
         with matplotlib.rc_context({**STYLE, "font.size": self.font_size}):
-            self.plot.set_parameters(n, m, method)
+            self.plot.set_parameters(k, lam, method)
             self.draw()
-        self.drawn = (n, m, method)
+        self.drawn = (k, lam, method)
 
-    def save(self, path: Path, n: float, m: float, method: str, dpi: float) -> None:
-        """The plot at n, m and method as PNG (same layout as on the screen, scaled by dpi)."""
-        self.show_parameters(n, m, method)
+    def save(self, path: Path, k: float, lam: float, method: str, dpi: float) -> None:
+        """The plot at k, λ and method as PNG (same layout as on the screen, scaled by dpi)."""
+        self.show_parameters(k, lam, method)
         with matplotlib.rc_context({**STYLE, "font.size": self.font_size}):
             self.figure.savefig(path, dpi=dpi)
 
@@ -77,16 +77,16 @@ class FitCanvas(FigureCanvasQTAgg):
         self.setFixedHeight(config["fit"]["panel_height_px"])
         self.drawn = None
 
-    def show_fit(self, fit, n: float, m: float, chosen: int) -> None:
-        if self.drawn == (id(fit), n, m, chosen):
+    def show_fit(self, fit, k: float, lam: float, chosen: int) -> None:
+        if self.drawn == (id(fit), k, lam, chosen):
             return
         with matplotlib.rc_context({**STYLE, "font.size": self.font_size}):
-            self.plot.show(fit, n, m, chosen)
+            self.plot.show(fit, k, lam, chosen)
             self.draw()
-        self.drawn = (id(fit), n, m, chosen)
+        self.drawn = (id(fit), k, lam, chosen)
 
-    def save(self, path: Path, fit, n: float, m: float, chosen: int, dpi: float) -> None:
-        self.show_fit(fit, n, m, chosen)
+    def save(self, path: Path, fit, k: float, lam: float, chosen: int, dpi: float) -> None:
+        self.show_fit(fit, k, lam, chosen)
         with matplotlib.rc_context({**STYLE, "font.size": self.font_size}):
             self.figure.savefig(path, dpi=dpi)
 
@@ -175,17 +175,17 @@ class Window(QMainWindow):
         self.show_fit = QPushButton("Fit")
         self.show_fit.setCheckable(True)
         self.show_fit.setChecked(True)
-        self.show_fit.setToolTip("Fit of n, m to the measured crack curves (fit.target / fit.curves in config.yaml, FIT.md)")
+        self.show_fit.setToolTip("Fit of k, λ to the measured crack curves (fit.target / fit.curves in config.yaml, FIT.md)")
         self.curve = QComboBox()
         for curve in self.fitter.curves:
             self.curve.addItem(curve.name)
-        self.curve.setToolTip("Curve whose fitted n, m the button sets and whose RMS map is shown")
+        self.curve.setToolTip("Curve whose fitted k, λ the button sets and whose RMS map is shown")
         self.curve.setVisible(len(self.fitter.curves) > 1)
         self.to_fit = QPushButton("→ fit")
-        self.to_fit.setToolTip("Controls to the fitted n, m of the curve")
+        self.to_fit.setToolTip("Controls to the fitted k, λ of the curve")
         self.to_fit.setEnabled(bool(self.fitter.curves))
         self.save_button = QPushButton("Save plots")
-        self.save_button.setToolTip("All plots as shown (current n, m and pore stress) as PNG to "
+        self.save_button.setToolTip("All plots as shown (current k, λ and pore stress) as PNG to "
                                     f"{config['output']['plots_dir']} (config.yaml output)")
 
         bar = QHBoxLayout()
@@ -252,7 +252,7 @@ class Window(QMainWindow):
 
     @property
     def parameters(self) -> tuple[float, float]:
-        return self.controls["n"].value, self.controls["m"].value
+        return self.controls["k"].value, self.controls["lambda"].value
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -275,27 +275,27 @@ class Window(QMainWindow):
 
     def _to_fit(self) -> None:
         fit = self._fit()
-        k = self.curve.currentIndex()
-        if fit.ok and 0 <= k < len(fit.results):
-            result = fit.results[k]
+        i = self.curve.currentIndex()
+        if fit.ok and 0 <= i < len(fit.results):
+            result = fit.results[i]
             for name, control in self.controls.items():     # a fixed one to its fixed value (as fitted)
                 if math.isfinite(result.value(name)):
                     control.set_value(result.value(name))
 
     def _save(self) -> None:
-        """Every plot at the current n, m and pore stress to <plots_dir>/n<n>_m<m>_<method>/: <ID>.png
+        """Every plot at the current k, λ and pore stress to <plots_dir>/k<k>_lambda<λ>_<method>/: <ID>.png
         per ID, fit.png (if there are curves)."""
-        (n, m), method = self.parameters, self.method.currentData()
-        folder = resolve(self.output["plots_dir"]) / f"n{n:.4g}_m{m:.4g}_{method}"
+        (k, lam), method = self.parameters, self.method.currentData()
+        folder = resolve(self.output["plots_dir"]) / f"k{k:.4g}_lambda{lam:.4g}_{method}"
         dpi = float(self.output["dpi"])
         self._fit_heights()
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             folder.mkdir(parents=True, exist_ok=True)
             for sample, canvas in zip(self.samples, self.canvases):
-                canvas.save(folder / f"{sample.id}.png", n, m, method, dpi)
+                canvas.save(folder / f"{sample.id}.png", k, lam, method, dpi)
             if self.fitter.curves:
-                self.fit_canvas.save(folder / "fit.png", self._fit(), n, m, self.curve.currentIndex(), dpi)
+                self.fit_canvas.save(folder / "fit.png", self._fit(), k, lam, self.curve.currentIndex(), dpi)
         except OSError as error:
             QApplication.restoreOverrideCursor()
             QMessageBox.warning(self, "Save plots", f"could not write to {folder}:\n{error}")
@@ -319,19 +319,19 @@ class Window(QMainWindow):
         self.content.layout().activate()                # positions are needed right away
 
     def redraw_visible(self):
-        """Redraw the plots in view for the current n, m and pore stress method."""
+        """Redraw the plots in view for the current k, λ and pore stress method."""
         if not hasattr(self, "scroll"):                 # a control fired while the window is built
             return
         self._fit_heights()
         top = self.scroll.verticalScrollBar().value()
         bottom = top + self.scroll.viewport().height()
-        (n, m), method = self.parameters, self.method.currentData()
+        (k, lam), method = self.parameters, self.method.currentData()
         if self.fit_canvas.isVisible():
-            self.fit_canvas.show_fit(self._fit(), n, m, self.curve.currentIndex())
+            self.fit_canvas.show_fit(self._fit(), k, lam, self.curve.currentIndex())
         for canvas in self.canvases:
             y = canvas.mapTo(self.content, QPoint(0, 0)).y()
             if y < bottom and y + canvas.height() > top:
-                canvas.show_parameters(n, m, method)
+                canvas.show_parameters(k, lam, method)
 
 
 def _header(sample) -> str:

@@ -22,7 +22,7 @@ GRID = np.linspace(0.5, 1.0, 101)
 
 
 def test_model_without_underflow(samples):
-    """Large n: W(0.5) = 0.5^2000 underflows to 0; the model must stay a proper curve (was 0/0 = nan)."""
+    """Large k: W(0.5) = 0.5^2000 underflows to 0; the model must stay a proper curve (was 0/0 = nan)."""
     pool = Pool(samples, "area", GRID)
     for weighting in ("none", "cracks"):
         model = pool.curves(pool.prepare(pool.everything(), weighting), [2000.0, 5000.0], [10.0, 10.0])
@@ -33,16 +33,16 @@ def test_model_without_underflow(samples):
 
 
 def test_minimum_at_the_edge_is_not_undetermined(samples):
-    """n beyond its range: n is 'at the limit', but not 'not determined' (the end equals the best point)."""
+    """k beyond its range: k is 'at the limit', but not 'not determined' (the end equals the best point)."""
     config = make_config("formula")
     fitter = Fitter(samples, config)
     curve = fitter.model("area", 40.0, 0.8)
-    config["parameters"]["n"] = config["parameters"]["n"].__class__("n", 1.0, 20.0, False, 10.0, None)
+    config["parameters"]["k"] = config["parameters"]["k"].__class__("k", 1.0, 20.0, False, 10.0, None)
     fitter = Fitter(samples, config)
     fitter.formula_curves = [Curve("c", curve)]
     (result,) = fitter.fit("area").results
-    assert "n" in result.at_limit
-    assert "n" not in result.undetermined
+    assert "k" in result.at_limit
+    assert "k" not in result.undetermined
 
 
 def test_start_without_value_scans(samples):
@@ -51,7 +51,7 @@ def test_start_without_value_scans(samples):
     (full,) = fitter.fit("area").results
     bad = [type(full)(full.curve, math.nan, math.nan, math.nan)]
     (result,), _ = fitter.fit_selection(pool, pool.everything(), start=bad)
-    assert result.n == pytest.approx(full.n, rel=1e-6) and result.m == pytest.approx(full.m, rel=1e-6)
+    assert result.k == pytest.approx(full.k, rel=1e-6) and result.lam == pytest.approx(full.lam, rel=1e-6)
 
 
 def test_curve_names_unique():
@@ -140,7 +140,7 @@ def test_missing_setting_is_named(tmp_path, monkeypatch):
     path = tmp_path / "config.yaml"
     path.write_text(yaml.safe_dump(config, allow_unicode=True), encoding="utf-8")
     monkeypatch.setattr(config_module, "CONFIG", path)
-    with pytest.raises(ValueError, match="weibull.n.min"):
+    with pytest.raises(ValueError, match="weibull.k.min"):
         config_module.load_config()
 
 
@@ -151,10 +151,10 @@ def test_to_fit_sets_fixed_parameter(samples, monkeypatch):
     from PySide6.QtWidgets import QApplication
     from q_fitter.window import ParameterControl
     QApplication.instance() or QApplication([])
-    parameter = make_config("cracks", m_fixed=0.8)["parameters"]["m"]
+    parameter = make_config("cracks", lam_fixed=0.8)["parameters"]["lambda"]
     control = ParameterControl(parameter, 500, lambda: None)
     control.set_value(3.0)                                  # the user moved the slider
     control.set_value(0.8)
     assert control.value == pytest.approx(0.8)
-    small = parameter.__class__("m", 0.00005, 1.0, True, 0.001, None)
+    small = parameter.__class__("lambda", 0.00005, 1.0, True, 0.001, None)
     assert ParameterControl(small, 500, lambda: None).spin.decimals() >= 7

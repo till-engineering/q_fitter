@@ -66,3 +66,26 @@ def _frame_positions(labels):
     rows, cols = np.divmod(flat, labels.shape[1])
     xi, zeta = np.clip(cols / 100, 0, 1), np.clip((40 - rows) / 40, 0, 1)
     return xi, zeta
+
+
+def test_picture_from_pictures_dir(tmp_path):
+    """input.pictures_dir: the original is found as <pictures_dir>/<ID>/<file name of images.json>
+    (also in a subfolder of <ID>), even though the path in images.json is gone; else as before."""
+    import cv2
+    from q_fitter.data import _picture_source
+    labels = np.zeros((40, 100), np.uint16)
+    row = {"path": r"C:\moved\elsewhere\00001\pic_1.png", "draw_path": None}
+    ids = tmp_path / "pictures" / "00001"
+    (ids / "sub").mkdir(parents=True)
+    cv2.imwrite(str(ids / "sub" / "pic_1.png"), np.full((40, 100, 3), 77, np.uint8))
+    picture, source = _picture_source(tmp_path, row, labels, ids)
+    assert picture[0, 0, 0] == 77 and "sub" in source
+    cv2.imwrite(str(ids / "pic_1.png"), np.full((40, 100, 3), 99, np.uint8))     # directly in <ID>: first
+    assert _picture_source(tmp_path, row, labels, ids)[0][0, 0, 0] == 99
+    _, source = _picture_source(tmp_path, row, labels, tmp_path / "pictures" / "00002")    # no such ID
+    assert source.startswith("from masks")
+    elsewhere = tmp_path / "old" / "pic_1.png"                                   # images.json path still works
+    elsewhere.parent.mkdir()
+    cv2.imwrite(str(elsewhere), np.full((40, 100, 3), 11, np.uint8))
+    picture, source = _picture_source(tmp_path, {"path": str(elsewhere)}, labels, tmp_path / "pictures" / "00002")
+    assert picture[0, 0, 0] == 11 and source == "original"

@@ -6,7 +6,7 @@ end-to-end test: no real pictures, only what the q fitter reads.
     <root>/input/cracks/<ID>_results/<ID>_cracks.xlsx (+ images.json, <image>/roi_mask.tif of the labeler)
 
 Ground truth: the crack origins are drawn from the pore pixels (σ >= SIGMA_MIN) of the IDs with a
-crack file, with probability ∝ W(σ) at TRUE_N, TRUE_M – so the fit with pore stress 'area' must find
+crack file, with probability ∝ W(σ) at TRUE_K, TRUE_LAMBDA – so the fit with pore stress 'area' must find
 about these values (with weight none and cracks alike: the IDs are drawn from the same population).
 
 Built-in special cases (each must be handled, not crash):
@@ -28,7 +28,7 @@ import pandas as pd
 
 from q_fitter.model import weibull
 
-TRUE_N, TRUE_M = 8.0, 0.7
+TRUE_K, TRUE_LAMBDA = 8.0, 0.7
 SIGMA_MIN = 0.5
 LENGTH, THICKNESS, MARGIN = 600, 120, 10        # frame in px, margin of the picture around it
 CRACKS_TOTAL = 600
@@ -123,7 +123,7 @@ def make_project(root: Path, seed: int = 0) -> dict:
     xi = np.concatenate([pixels[i][0] for i in with_cracks])
     zeta = np.concatenate([pixels[i][1] for i in with_cracks])
     sigma = np.abs(2 * zeta - 1)
-    p = np.where(sigma >= SIGMA_MIN, weibull(sigma, TRUE_N, TRUE_M), 0.0)
+    p = np.where(sigma >= SIGMA_MIN, weibull(sigma, TRUE_K, TRUE_LAMBDA), 0.0)
     drawn = rng.choice(len(p), CRACKS_TOTAL, p=p / p.sum())
     cracks = {i: [(float(xi[d]), float(zeta[d])) for d in drawn if owner[d] == n] for n, i in enumerate(with_cracks)}
     cracks["S003"] += [(0.5, 0.5), (np.nan, np.nan)]          # σ = 0 (outside), no position

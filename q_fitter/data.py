@@ -19,10 +19,11 @@ The cracks of the labeler (xi, zeta on the fracture surface) are drawn at the sa
 every section of the ID; the Pareto of an ID is taken over the pores of all its sections.
 """
 
+import glob
 import math
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import cv2
 import numpy as np
@@ -79,10 +80,10 @@ class Image:
         """The method actually used ("run" -> pore_stress of the run)."""
         return self.run_method if method == RUN else method
 
-    def contributions(self, n: float, m: float, method: str = RUN) -> np.ndarray:
+    def contributions(self, k: float, lam: float, method: str = RUN) -> np.ndarray:
         """A·W(σ) of every pore (px²) with the pore stress method (area, centroid, max, mean or run)."""
         part_pore, weight, sigma = self.parts[self.method(method)]
-        return np.bincount(part_pore, weights=weight * weibull(sigma, n, m), minlength=len(self.pore_ids))
+        return np.bincount(part_pore, weights=weight * weibull(sigma, k, lam), minlength=len(self.pore_ids))
 
     def to_picture(self, xi, zeta) -> tuple[np.ndarray, np.ndarray]:
         """(xi, zeta) -> picture px (x, y)."""
@@ -114,11 +115,13 @@ def load_all(config: dict, report=print, pictures: bool = True) -> list[Sample]:
         raise FileNotFoundError(f"config.yaml input.pores_dir: folder {pores_dir} does not exist")
     stress = load_field(resolve(config["input"]["stress_fields_dir"]), config["input"]["stress_field"])
     cracks = find_cracks(resolve(config["input"]["cracks_dir"]))
+    pictures_dir = config["input"]["pictures_dir"]
+    pictures_dir = resolve(pictures_dir) if not is_empty(pictures_dir) else None
     folders = sorted(p for p in pores_dir.iterdir() if p.is_dir() and p.name.endswith(RESULTS_SUFFIX))
     report(f"{len(folders)} IDs in {pores_dir}, crack files for {len(cracks)} IDs, stress field {stress.key}")
 
     def one(folder: Path) -> Sample:
-        sample = load_sample(folder, stress, config["plot"], pictures)
+        sample = load_sample(folder, stress, config["plot"], pictures, pictures_dir)
         if sample.id in cracks:
             sample.crack_file, sample.cracks, sample.crack_note = cracks[sample.id]
         report(f"  {sample.id}: {len(sample.images)} images, {len(sample.cracks)} cracks")
@@ -168,17 +171,22 @@ def find_cracks(folder: Path) -> dict[str, tuple[Path, list[Crack], str]]:
     return result
 
 
-def load_sample(folder: Path, stress: StressField, plot: dict, pictures: bool = True) -> Sample:
+def load_sample(folder: Path, stress: StressField, plot: dict, pictures: bool = True,
+                pictures_dir: Path | None = None) -> Sample:
+    """pictures_dir (config.yaml input.pictures_dir): the originals are looked for in its folder <ID>
+    first (see _picture_source)."""
     sample = Sample(folder.name[:-len(RESULTS_SUFFIX)], stress)
+    own_pictures = pictures_dir / sample.id if pictures_dir is not None else None
     for row in read_rows(folder / "images.json"):
         try:
-            sample.images.append(load_image(folder / row["image"], row, stress, plot, pictures))
+            sample.images.append(load_image(folder / row["image"], row, stress, plot, pictures, own_pictures))
         except Exception as error:                     # one bad image must not stop the program
             sample.images.append(Image(row["image"], note=f"cannot be read – {type(error).__name__}: {error}"))
     return sample
 
 
-def load_image(folder: Path, row: dict, stress: StressField, plot: dict, pictures: bool = True) -> Image:
+def load_image(folder: Path, row: dict, stress: StressField, plot: dict, pictures: bool = True,
+               picture_dir: Path | None = None) -> Image:
     """One section; σ from the project field `stress`. If Pore_Detection used another field for it
     (images.json stress_field), the section is computed with the project field and warned about."""
     name = row["image"]
@@ -228,7 +236,7 @@ def load_image(folder: Path, row: dict, stress: StressField, plot: dict, picture
 
     image.info = f"field {stress.key} [{stress.unit}]"
     if pictures:
-        original, source = _picture_source(folder, row, labels)
+        original, source = _picture_source(folder, row, labels, picture_dir)
         image.picture = _straighten(original, scale, margin, length, thickness, (oy, ox), (xy, xx), (zy, zx))
         image.info += f"  ·  picture {source}"
     return image
@@ -255,12 +263,18 @@ def _parts(index, n, xi, zeta, sigma, stress) -> dict:
     }
 
 
-def _picture_source(folder: Path, row: dict, labels: np.ndarray) -> tuple[np.ndarray, str]:
-    """The original image (path in images.json), else a picture made from the masks of the results."""
-    for key in ("draw_path", "path"):
-        path = row.get(key)
-        if not is_empty(path) and Path(path).is_file():
-            return cv2.cvtColor(read_image(Path(path), cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB), "original"
+def _picture_source(folder: Path, row: dict, labels: np.ndarray,
+                    picture_dir: Path | None = None) -> tuple[np.ndarray, str]:
+    """The original image: first in picture_dir (<input.pictures_dir>/<ID>, also its subfolders) by
+    the file name of the path in images.json, then that path itself; else a picture made from the
+    masks of the results."""
+    paths = [str(row[key]) for key in ("draw_path", "path") if not is_empty(row.get(key))]
+    path = _in_picture_dir(picture_dir, paths) if picture_dir is not None else None
+    if path is not None:
+        return _read_rgb(path), f"original ({path.parent})"
+    for path in map(Path, paths):
+        if path.is_file():
+            return _read_rgb(path), "original"
     roi = folder / "roi_mask.tif"
     sample = read_image(roi, cv2.IMREAD_GRAYSCALE) > 0 if roi.is_file() else np.ones(labels.shape, bool)
     if sample.shape != labels.shape:                    # mask of another size: only the pores
@@ -273,6 +287,26 @@ def _picture_source(folder: Path, row: dict, labels: np.ndarray) -> tuple[np.nda
 def _number(value) -> float:
     """A number of images.json; empty: nan (e.g. a sample area: then Φ is nan, the fit is not affected)."""
     return math.nan if is_empty(value) else float(value)
+
+
+def _in_picture_dir(picture_dir: Path, paths: list[str]) -> Path | None:
+    """The image of images.json (file name of draw_path, then path) in picture_dir: directly in it,
+    else in one of its subfolders; None if not there."""
+    if not picture_dir.is_dir():
+        return None
+    names = list(dict.fromkeys(PureWindowsPath(p).name for p in paths))     # \ and / both separate
+    for name in names:
+        if (picture_dir / name).is_file():
+            return picture_dir / name
+    for name in names:
+        found = sorted(f for f in picture_dir.rglob(glob.escape(name)) if f.is_file())
+        if found:
+            return found[0]
+    return None
+
+
+def _read_rgb(path: Path) -> np.ndarray:
+    return cv2.cvtColor(read_image(path, cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB)
 
 
 def picture_scale(plot: dict, edge_px: float) -> float:

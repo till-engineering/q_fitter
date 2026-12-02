@@ -1,0 +1,45 @@
+runtime:
+  prefetch: true
+input:
+  path: test_images
+  extensions:
+  - .tif
+  - .tiff
+  - .png
+  - .jpg
+  - .jpeg
+  - .bmp
+sample:
+  roi:
+    name: imagej
+  scale:
+    name: scale_bar
+    ocr_engines:
+    - rapidocr
+    ink_max: 120
+    box_white_min: 255
+    box_white_fallback: 250
+    expected_min_um_per_px: 0.01
+    expected_max_um_per_px: 100.0
+    exclusion_pad_px: 4
+  frame:
+    name: edge_lines
+    normal_window_px: 5
+    corner_trim: 0.15
+stress_fields:
+  dir: stress_fields
+  default: bending
+output:
+  dir: test_images/results
+logging:
+  level: INFO
+  file: null
+gui:
+  theme: system
+  heatmap_opacity: 0.45
+  pick_radius_screen_px: 12
+  loupe:
+    enabled: true
+    size_px: 180
+    magnification: 4
+    max_zoom: 24

@@ -1,9 +1,9 @@
 """The fit panel (FIT.md).
 
 left   cumulated share over σ in [sigma_min, sigma_top]: every measured curve (dashed, thick), the
-       model at its fitted n, m (same colour, thin), the model at n, m of the sliders (black) and the
+       model at its fitted k, λ (same colour, thin), the model at k, λ of the sliders (black) and the
        crack origins of the input (grey steps; fitted with fit.target = cracks, else only shown)
-right  RMS distance over the free parameters for the chosen curve: with two a map over (n, m) with
+right  RMS distance over the free parameters for the chosen curve: with two a map over (k, λ) with
        contours at 1.1 / 1.5 / 2 × the minimum (a long valley = the parameters replace each other),
        with one a line; fitted point(s) marked, slider position black
 """
@@ -21,8 +21,8 @@ CRACKS = "#868e96"
 CONTOURS = (1.1, 1.5, 2.0)          # RMS map: contour lines at these multiples of the minimum
 
 
-def curve_color(k: int) -> str:
-    return CURVE_COLORS[k % len(CURVE_COLORS)]
+def curve_color(i: int) -> str:
+    return CURVE_COLORS[i % len(CURVE_COLORS)]
 
 
 class FitPlot:
@@ -31,7 +31,7 @@ class FitPlot:
         self.curves_ax, self.rms_ax = figure.subplots(1, 2, width_ratios=(1.3, 1))
         self.colorbar = None
 
-    def show(self, fit: Fit, n: float, m: float, chosen: int) -> None:
+    def show(self, fit: Fit, k: float, lam: float, chosen: int) -> None:
         ax, rms = self.curves_ax, self.rms_ax
         if self.colorbar is not None:
             self.colorbar.remove()
@@ -43,10 +43,10 @@ class FitPlot:
             rms.set_axis_off()
             return
         rms.set_axis_on()
-        self._curves(ax, fit, n, m)
-        self._rms(rms, fit, n, m, min(max(chosen, 0), len(fit.results) - 1))
+        self._curves(ax, fit, k, lam)
+        self._rms(rms, fit, k, lam, min(max(chosen, 0), len(fit.results) - 1))
 
-    def _curves(self, ax, fit: Fit, n: float, m: float) -> None:
+    def _curves(self, ax, fit: Fit, k: float, lam: float) -> None:
         fitter, grid = self.fitter, self.fitter.grid
         if len(fitter.crack_sigma):
             sigma = np.sort(fitter.crack_sigma)
@@ -58,15 +58,15 @@ class FitPlot:
                     label=f"cracks in input (n = {len(sigma)}"
                           + (f"; {outside} more outside the σ range, not used" if outside else "") + ")"
                           + (" – fitted" if fitted else ", not fitted"))
-        for k, result in enumerate(fit.results):
-            color = curve_color(k)
+        for i, result in enumerate(fit.results):
+            color = curve_color(i)
             if result.curve.kind != CRACK_TARGET:            # the crack steps are drawn above
                 ax.plot(grid, result.curve.values * 100, "--", color=color, linewidth=2.2, label=result.curve.name)
-            if np.isfinite(result.n):
-                ax.plot(grid, fitter.model(fit.method, result.n, result.m) * 100, color=color, linewidth=1.2,
-                        label=f"model n = {result.n:.3g}, m = {result.m:.3g}")
-        ax.plot(grid, fitter.model(fit.method, n, m) * 100, color=SLIDER, linewidth=1.4,
-                label=f"model n = {n:.3g}, m = {m:.3g} (sliders)")
+            if np.isfinite(result.k):
+                ax.plot(grid, fitter.model(fit.method, result.k, result.lam) * 100, color=color, linewidth=1.2,
+                        label=f"model k = {result.k:.3g}, λ = {result.lam:.3g}")
+        ax.plot(grid, fitter.model(fit.method, k, lam) * 100, color=SLIDER, linewidth=1.4,
+                label=f"model k = {k:.3g}, λ = {lam:.3g} (sliders)")
         ax.set_xlim(fitter.sigma_min, fitter.sigma_top)
         ax.set_ylim(0, 102)
         ax.set_xlabel("relative stress σ")
@@ -78,12 +78,12 @@ class FitPlot:
         ax.set_title(title, loc="left", fontsize="medium")
         ax.legend(loc="upper left", fontsize="small")
 
-    def _rms(self, ax, fit: Fit, n: float, m: float, chosen: int) -> None:
+    def _rms(self, ax, fit: Fit, k: float, lam: float, chosen: int) -> None:
         parameters, scan = self.fitter.parameters, fit.scan
-        slider = {"n": n, "m": m}
+        slider = {"k": k, "lambda": lam}
         lines = []
-        for k, result in enumerate(fit.results):
-            text = f"{result.curve.name}: n = {result.n:.4g}, m = {result.m:.4g}, RMS {result.rms * 100:.2f} %"
+        for result in fit.results:
+            text = f"{result.curve.name}: k = {result.k:.4g}, λ = {result.lam:.4g}, RMS {result.rms * 100:.2f} %"
             if result.at_limit:
                 text += f"  ({', '.join(result.at_limit)} at the edge of its range!)"
             if result.undetermined:
@@ -110,9 +110,9 @@ class FitPlot:
             best = fit.results[chosen].rms * 100
             if np.isfinite(best) and best > 0:              # levels must rise (an exact fit has RMS 0)
                 ax.contour(x, y, values.T, levels=[best * c for c in CONTOURS], colors="white", linewidths=0.7)
-            for k, result in enumerate(fit.results):
-                if np.isfinite(result.n):
-                    ax.plot(result.value(x_name), result.value(y_name), "o", color=curve_color(k),
+            for i, result in enumerate(fit.results):
+                if np.isfinite(result.k):
+                    ax.plot(result.value(x_name), result.value(y_name), "o", color=curve_color(i),
                             markeredgecolor="white", markersize=7)
             ax.plot(slider[x_name], slider[y_name], "x", color="white", markersize=9, markeredgewidth=2.4)
             ax.plot(slider[x_name], slider[y_name], "x", color=SLIDER, markersize=8, markeredgewidth=1.2)
@@ -123,10 +123,10 @@ class FitPlot:
                     transform=ax.transAxes, fontsize="x-small", color="white", va="bottom")
             return
         (name,), (x,) = scan.names, scan.axes
-        for k, result in enumerate(fit.results):
-            ax.plot(x, scan.rms[k] * 100, color=curve_color(k), linewidth=1.4)
+        for i, result in enumerate(fit.results):
+            ax.plot(x, scan.rms[i] * 100, color=curve_color(i), linewidth=1.4)
             if np.isfinite(result.rms):
-                ax.plot(result.value(name), result.rms * 100, "o", color=curve_color(k), markersize=6)
+                ax.plot(result.value(name), result.rms * 100, "o", color=curve_color(i), markersize=6)
         ax.axvline(slider[name], color=SLIDER, linewidth=1.0)
         self._axis(ax.set_xscale, ax.set_xlim, ax.set_xlabel, parameters[name], x)
         ax.set_ylim(bottom=0)

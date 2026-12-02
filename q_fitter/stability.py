@@ -1,7 +1,7 @@
-"""Stability of the fitted n, m (stability_main.py, settings: stability.yaml). Every fit here is
+"""Stability of the fitted k, λ (stability_main.py, settings: stability.yaml). Every fit here is
 Fitter.fit_selection – the same code as the fit in the window, only on other data (pool.Selection).
 
-Runs: the data is drawn again at random many times and n, m are fitted for every draw:
+Runs: the data is drawn again at random many times and k, λ are fitted for every draw:
 
     bootstrap   as many units as there are, with replacement -> spread = uncertainty of the
                 parameters of all data; confidence interval = percentiles of the runs
@@ -20,7 +20,7 @@ twice counts its cracks twice); with formula the curves are the same for every d
 Influence (all data, no random): every ID is left out once (its sections and cracks) and fitted again;
 the pores with the largest contribution w·W(σ) at the fitted parameters (influence.pores) are left out
 one by one and fitted again, starting from the result of all data (leaving one pore out moves the
-minimum only a little). Influence of an ID / pore = change of n, m when it is left out.
+minimum only a little). Influence of an ID / pore = change of k, λ when it is left out.
 """
 
 import math
@@ -154,7 +154,7 @@ def run(fitter: Fitter, settings: dict, report=print) -> tuple[pd.DataFrame, pd.
 
 
 def _values(curve: str, result: Result) -> dict:
-    return {"curve": curve, "n": result.n, "m": result.m, "rms_%": 100 * result.rms,
+    return {"curve": curve, "k": result.k, "lambda": result.lam, "rms_%": 100 * result.rms,
             "at_limit": ", ".join(result.at_limit), "undetermined": ", ".join(result.undetermined)}
 
 
@@ -209,7 +209,7 @@ def influence(fitter: Fitter, method: str, pores: int, report=print) -> tuple[pd
 
     shares, candidates = [], {}
     for base in full.results:
-        ranked = pool.pore_contributions(base.n, base.m, fitter.weight)     # (section, pore, share)
+        ranked = pool.pore_contributions(base.k, base.lam, fitter.weight)     # (section, pore, share)
         shares.append({(s, p): share for s, p, share in ranked})
         for s, p, _ in ranked[:pores]:
             candidates[(s, p)] = True
