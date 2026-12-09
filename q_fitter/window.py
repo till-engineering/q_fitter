@@ -288,7 +288,8 @@ class Window(QMainWindow):
     def _save(self) -> None:
         """Every plot at the current k, λ and pore stress to <plots_dir>/k<k>_lambda<λ>_<method>/: <ID>.png
         per ID, fit.png, fit_curves.xlsx (the compared distributions, Fitter.tables) and
-        distribution_model / _cracks / _both.png (distplot; these three at the fitted k, λ) if there are curves."""
+        distribution_model / _cracks / _both.png (distplot; at the fitted k, λ) and distribution_sliders.png
+        (at the current k, λ) if there are curves."""
         (k, lam), method = self.parameters, self.method.currentData()
         folder = resolve(self.output["plots_dir"]) / f"k{k:.4g}_lambda{lam:.4g}_{method}"
         dpi = float(self.output["dpi"])
@@ -302,7 +303,8 @@ class Window(QMainWindow):
                 fit = self._fit()
                 self.fit_canvas.save(folder / "fit.png", fit, k, lam, self.curve.currentIndex(), dpi)
                 write_tables(folder / "fit_curves.xlsx", self.fitter.tables(fit, (k, lam)))
-                save_distributions(self.fitter, fit, self.bins, lambda kind: folder / f"distribution_{kind}.png", dpi)
+                save_distributions(self.fitter, fit, self.bins, lambda kind: folder / f"distribution_{kind}.png", dpi,
+                                   (k, lam))
         except OSError as error:
             QApplication.restoreOverrideCursor()
             QMessageBox.warning(self, "Save plots", f"could not write to {folder}:\n{error}")

@@ -1,9 +1,10 @@
 """The two distributions that the fit compares (FIT.md), as PNGs: the model alone, the cracks alone and
-both together, all three with the same axes so they can be laid side by side.
+both together (model at the fitted k, λ), and from the window also the cracks with the model at the k, λ
+of the sliders (and the fitted one for comparison); all with the same axes so they can be laid side by side.
 
 left    cumulated share over σ in [sigma_min, sigma_top] – what is fitted: the crack origins of the input
         (grey steps; with fit.target = formula the curves of fit.curves, dashed) and the model F(σ) at the
-        fitted k, λ of every curve
+        fitted k, λ of every curve; "sliders": the model at the sliders in black
 right   share per σ class (fit.bins classes over the same range): the cracks as grey bars, a formula curve
         dashed, the model as a line in the colour of its curve – where the cracks lie and where the
         model puts them
@@ -15,17 +16,21 @@ from matplotlib.figure import Figure
 
 from .config import CRACKS as CRACK_TARGET
 from .fit import Fit, Fitter
-from .fitplot import CRACKS, curve_color
+from .fitplot import CRACKS, SLIDER, curve_color
 from .plot import STYLE
 
-KINDS = {"model": "model", "cracks": "cracks", "both": "cracks and model"}     # file suffix -> what is shown
+KINDS = {"model": "model", "cracks": "cracks", "both": "cracks and model",      # file suffix -> what is shown
+         "sliders": "cracks and model at the sliders (fitted model for comparison)"}
 FIGSIZE = (12.0, 4.6)       # inches
 
 
-def save_distributions(fitter: Fitter, fit: Fit, bins: int, path_of, dpi: float) -> list:
-    """One PNG per entry of KINDS at path_of(kind); returns the paths written (none without a fit)."""
+def save_distributions(fitter: Fitter, fit: Fit, bins: int, path_of, dpi: float,
+                       sliders: tuple[float, float] | None = None) -> list:
+    """One PNG per entry of KINDS at path_of(kind) – "sliders" only with sliders = (k, λ); returns the
+    paths written (none without a fit)."""
     if not fit.ok:
         return []
+    kinds = [kind for kind in KINDS if kind != "sliders" or sliders is not None]
     edges = np.linspace(fitter.sigma_min, fitter.sigma_top, int(bins) + 1)
     models = [(i, r, fitter.model(fit.method, r.k, r.lam)) for i, r in enumerate(fit.results) if np.isfinite(r.k)]
     measured = [(i, r) for i, r in enumerate(fit.results) if r.curve.kind != CRACK_TARGET]
@@ -33,14 +38,22 @@ def save_distributions(fitter: Fitter, fit: Fit, bins: int, path_of, dpi: float)
     crack_share = np.histogram(sigma, edges)[0] / len(sigma) * 100 if len(sigma) else np.zeros(len(edges) - 1)
     model_share = {i: _shares(fitter.grid, f, edges) for i, _, f in models}
     curve_share = {i: _shares(fitter.grid, r.curve.values, edges) for i, r in measured}
-    top = max([crack_share.max(initial=0)] + [s.max(initial=0) for s in (*model_share.values(), *curve_share.values())])
+    shares = [crack_share, *model_share.values(), *curve_share.values()]
+    if sliders is not None:
+        slider_model = fitter.model(fit.method, *sliders)
+        slider_share = _shares(fitter.grid, slider_model, edges)
+        shares.append(slider_share)
+        slider_rms = "; ".join(f"{r.curve.name}: RMS {np.sqrt(np.mean((slider_model - r.curve.values) ** 2)) * 100:.2f} %"
+                               for r in fit.results)
+    top = max(s.max(initial=0) for s in shares)
 
     head = (f"pore stress {fit.method}  ·  weight of the IDs {fitter.weight}  ·  σ {fitter.sigma_min:g} … "
             f"{fitter.sigma_top:.3g}  ·  {len(sigma)} cracks in the range")
     fits = "; ".join(f"{r.curve.name}: k = {r.k:.4g}, λ = {r.lam:.4g}, RMS {r.rms * 100:.2f} %" for _, r, _ in models)
     paths = []
-    for kind, what in KINDS.items():
-        show_model, show_cracks = kind in ("model", "both"), kind in ("cracks", "both")
+    for kind in kinds:
+        what = KINDS[kind]
+        show_model, show_cracks = kind != "cracks", kind != "model"
         with matplotlib.rc_context(STYLE):
             figure = Figure(figsize=FIGSIZE, layout="constrained")
             cumulated, density = figure.subplots(1, 2)
@@ -63,6 +76,10 @@ def save_distributions(fitter: Fitter, fit: Fit, bins: int, path_of, dpi: float)
                     label = f"model k = {result.k:.3g}, λ = {result.lam:.3g}"
                     cumulated.plot(fitter.grid, model * 100, color=curve_color(i), linewidth=1.6, label=label)
                     density.stairs(model_share[i], edges, color=curve_color(i), linewidth=1.6, label=label)
+            if kind == "sliders":
+                label = f"model k = {sliders[0]:.3g}, λ = {sliders[1]:.3g} (sliders)"
+                cumulated.plot(fitter.grid, slider_model * 100, color=SLIDER, linewidth=1.8, label=label)
+                density.stairs(slider_share, edges, color=SLIDER, linewidth=1.8, label=label)
             cumulated.set_xlim(fitter.sigma_min, fitter.sigma_top)
             cumulated.set_ylim(0, 102)
             cumulated.set_xlabel("relative stress σ")
@@ -76,8 +93,10 @@ def save_distributions(fitter: Fitter, fit: Fit, bins: int, path_of, dpi: float)
             for ax in (cumulated, density):
                 if ax.get_legend_handles_labels()[0]:
                     ax.legend(loc="upper left", fontsize="small")
-            figure.suptitle(f"distribution of the {what}\n{head}" + (f"\n{fits}" if show_model and fits else ""),
-                            x=0.01, ha="left", fontsize="medium")
+            title = f"distribution of the {what}\n{head}" + (f"\nfitted: {fits}" if show_model and fits else "")
+            if kind == "sliders":
+                title += f"\nsliders k = {sliders[0]:.4g}, λ = {sliders[1]:.4g}: {slider_rms}"
+            figure.suptitle(title, x=0.01, ha="left", fontsize="medium")
             path = path_of(kind)
             figure.savefig(path, dpi=dpi)
             paths.append(path)

@@ -85,7 +85,9 @@ sheets in its Excel):
 
 - `distribution_model.png`, `distribution_cracks.png`, `distribution_both.png`: the model alone, the
   cracks alone, both together, same axes; left cumulated (what is fitted), right share per σ class
-  (`fit.bins` classes). At the fitted k, λ (the sliders: `fit.png`).
+  (`fit.bins` classes). At the fitted k, λ.
+- `distribution_sliders.png` (window only): the cracks with the model at the k, λ of the sliders (black,
+  with its RMS) and the fitted model for comparison, same axes.
 - `fit_curves.xlsx`:
   - **Curves**: on the comparison grid σ (`fit.points` from `sigma_min` to `sigma_top`) the measured
     curve(s), the model F(σ) at the fitted k, λ and (window only) at the sliders, cumulated in %.

@@ -73,7 +73,9 @@ def test_distribution_plots(samples, tmp_path, target):
               {"name": "linear", "formula": "200x - 100"}] if target == "formula" else None
     fitter = Fitter(samples, make_config(target, curves=curves))
     paths = save_distributions(fitter, fitter.fit("area"), 10, lambda kind: tmp_path / f"{kind}.png", 60)
-    assert sorted(p.stem for p in paths) == ["both", "cracks", "model"]
+    assert sorted(p.stem for p in paths) == ["both", "cracks", "model"]          # no sliders: no slider plot
+    paths = save_distributions(fitter, fitter.fit("area"), 10, lambda kind: tmp_path / f"{kind}.png", 60, (12.0, 0.8))
+    assert sorted(p.stem for p in paths) == ["both", "cracks", "model", "sliders"]
     assert all(p.stat().st_size > 0 for p in paths)
     result = fitter.fit("area").results[0]
     model = fitter.model("area", result.k, result.lam)

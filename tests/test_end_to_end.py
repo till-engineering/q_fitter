@@ -176,7 +176,7 @@ def test_window_and_save(project, qt_app):
     window._save()
     folders = list((project["root"] / "output/plots").iterdir())
     assert len(folders) == 1
-    distributions = [f"distribution_{kind}" for kind in ("model", "cracks", "both")]
+    distributions = [f"distribution_{kind}" for kind in ("model", "cracks", "both", "sliders")]
     assert sorted(p.stem for p in folders[0].glob("*.png")) == sorted(project["info"]["ids"] + ["fit"] + distributions)
     sheets = pd.read_excel(folders[0] / "fit_curves.xlsx", sheet_name=None)
     assert set(sheets) == {"Curves", "Cracks", "Fit"}
