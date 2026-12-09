@@ -7,6 +7,7 @@ import pytest
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 
+from q_fitter.distplot import save_distributions
 from q_fitter.fit import Fitter
 from q_fitter.fitplot import FitPlot
 from q_fitter.plot import SamplePlot
@@ -64,6 +65,20 @@ def test_stability_plots(samples, tmp_path):
     plot_influence(ids, pores, result.curve.name, ["k", "lambda"], {"k": result.k, "lambda": result.lam}, 5, "title",
                    tmp_path / "influence.png")
     assert (tmp_path / "runs.png").stat().st_size > 0 and (tmp_path / "influence.png").stat().st_size > 0
+
+
+@pytest.mark.parametrize("target", ["cracks", "formula"])
+def test_distribution_plots(samples, tmp_path, target):
+    curves = [{"name": "cubic", "formula": "y = -1600x^3 + 3600x^2 - 2400x + 500"},
+              {"name": "linear", "formula": "200x - 100"}] if target == "formula" else None
+    fitter = Fitter(samples, make_config(target, curves=curves))
+    paths = save_distributions(fitter, fitter.fit("area"), 10, lambda kind: tmp_path / f"{kind}.png", 60)
+    assert sorted(p.stem for p in paths) == ["both", "cracks", "model"]
+    assert all(p.stat().st_size > 0 for p in paths)
+    result = fitter.fit("area").results[0]
+    model = fitter.model("area", result.k, result.lam)
+    shares = np.diff(np.interp(np.linspace(0.5, fitter.sigma_top, 11), fitter.grid, model))
+    assert shares.sum() == pytest.approx(1.0, abs=1e-9)       # the classes cover the whole compared range
 
 
 def test_window(pictured):

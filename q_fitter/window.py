@@ -4,7 +4,8 @@ sections + the pictures of all its sections). The plot height follows from the w
 large as possible, at most max_height_ratio of the visible height). Only the plots in view are
 redrawn when a parameter changes (the others when they are scrolled into view). On top (button
 "Fit"): the fit of k, λ to the measured crack curves (FIT.md); "→ fit" puts the controls on the fitted
-values of the chosen curve. "Save plots" writes every plot as shown to output.plots_dir."""
+values of the chosen curve. "Save plots" writes every plot as shown to output.plots_dir, with the
+compared distributions (fit_curves.xlsx, distribution_*.png)."""
 
 import math
 from pathlib import Path
@@ -18,7 +19,8 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QDoubl
                                QWidget)
 
 from .config import METHODS, RUN, Parameter, resolve
-from .fit import Fitter
+from .distplot import save_distributions
+from .fit import Fitter, write_tables
 from .fitplot import FitPlot
 from .plot import STYLE, SamplePlot, section_color, section_letter
 
@@ -158,6 +160,7 @@ class Window(QMainWindow):
         self.setWindowTitle("q fitter – Weibull W(σ)")
         self.samples, self.output, self.plot_config = samples, config["output"], config["plot"]
         self.fitter = Fitter(samples, config)
+        self.bins = int(config["fit"]["bins"])
         self.timer = QTimer(self, singleShot=True, interval=REDRAW_DELAY_MS)
         self.timer.timeout.connect(self.redraw_visible)
         steps = int(config["weibull"]["slider_steps"])
@@ -284,7 +287,8 @@ class Window(QMainWindow):
 
     def _save(self) -> None:
         """Every plot at the current k, λ and pore stress to <plots_dir>/k<k>_lambda<λ>_<method>/: <ID>.png
-        per ID, fit.png (if there are curves)."""
+        per ID, fit.png, fit_curves.xlsx (the compared distributions, Fitter.tables) and
+        distribution_model / _cracks / _both.png (distplot; these three at the fitted k, λ) if there are curves."""
         (k, lam), method = self.parameters, self.method.currentData()
         folder = resolve(self.output["plots_dir"]) / f"k{k:.4g}_lambda{lam:.4g}_{method}"
         dpi = float(self.output["dpi"])
@@ -295,7 +299,10 @@ class Window(QMainWindow):
             for sample, canvas in zip(self.samples, self.canvases):
                 canvas.save(folder / f"{sample.id}.png", k, lam, method, dpi)
             if self.fitter.curves:
-                self.fit_canvas.save(folder / "fit.png", self._fit(), k, lam, self.curve.currentIndex(), dpi)
+                fit = self._fit()
+                self.fit_canvas.save(folder / "fit.png", fit, k, lam, self.curve.currentIndex(), dpi)
+                write_tables(folder / "fit_curves.xlsx", self.fitter.tables(fit, (k, lam)))
+                save_distributions(self.fitter, fit, self.bins, lambda kind: folder / f"distribution_{kind}.png", dpi)
         except OSError as error:
             QApplication.restoreOverrideCursor()
             QMessageBox.warning(self, "Save plots", f"could not write to {folder}:\n{error}")

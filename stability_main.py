@@ -7,8 +7,9 @@
 
 Every fit is the fit of the window (Fitter.fit_selection). Settings: stability.yaml (input, target,
 σ range and parameter ranges: config.yaml). Start: .venv\\Scripts\\python stability_main.py
-Writes to <output_dir>/<name>.xlsx (sheets Summary, Runs, Influence IDs, Influence pores, Settings),
-<name>.png (runs) and <name>_influence_<curve>.png, name = stability_<mode>_<unit>_<pore stress>_weight-<weight>.
+Writes to <output_dir>/<name>.xlsx (sheets Summary, Runs, Influence IDs, Influence pores, Settings and the
+compared distributions of the fit of all data: Curves, Cracks, Fit),
+<name>.png (runs), <name>_influence_<curve>.png and <name>_distribution_model/cracks/both.png, name = stability_<mode>_<unit>_<pore stress>_weight-<weight>.
 """
 
 import re
@@ -19,7 +20,8 @@ import pandas as pd
 
 from q_fitter.config import load_config, resolve
 from q_fitter.data import load_all
-from q_fitter.fit import Fitter
+from q_fitter.distplot import save_distributions
+from q_fitter.fit import Fitter, write_tables
 from q_fitter.stability import influence, load_settings, run
 from q_fitter.stabilityplot import add_ranks, plot_influence, plot_runs
 
@@ -71,6 +73,7 @@ def main() -> int:
             pores.to_excel(writer, sheet_name="Influence pores", index=False)
             pd.DataFrame(list(used.items()), columns=["setting", "value"]).to_excel(
                 writer, sheet_name="Settings", index=False)
+            write_tables(None, fitter.tables(full), writer)     # the compared distributions of all data
     except PermissionError:
         print(f"{folder / name}.xlsx is open in another program – close it and start again")
         return 1
@@ -90,6 +93,9 @@ def main() -> int:
                        + ", ".join(f"{p} = {v:.3g}" for p, v in values.items()) + f"\n{head}",
                        folder / f"{name}_influence_{safe}.png")
 
+    save_distributions(fitter, full, int(config["fit"]["bins"]),
+                       lambda kind: folder / f"{name}_distribution_{kind}.png", 150)
+
     print()
     for result in full.results:
         print(f"{result.curve.name}: k = {result.k:.4g}, λ = {result.lam:.4g}, RMS {100 * result.rms:.2f} %"
@@ -100,7 +106,7 @@ def main() -> int:
             print(summary.to_string(index=False))
         if different < runs / 2:
             print(f"note: only {different} different draws in {runs} runs (few units) – the spread says little")
-    print(f"written to {folder}: {name}.xlsx, .png, _influence_*.png")
+    print(f"written to {folder}: {name}.xlsx, .png, _influence_*.png, _distribution_*.png")
     return 0
 
 

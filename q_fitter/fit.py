@@ -28,6 +28,7 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
+import pandas as pd
 from scipy.optimize import minimize
 
 from .config import CRACKS, FORMULA, PARAMETERS, Parameter
@@ -196,11 +197,65 @@ class Fitter:
                                   _undetermined(lambda u: rms(u)[i], best, value, self.free, lo, hi)))
         return results, scan
 
+    def tables(self, fit: Fit, sliders: tuple[float, float] | None = None) -> dict[str, pd.DataFrame]:
+        """The two compared distributions as tables (for Excel), sheet name -> table:
+        Curves  on the comparison grid: σ, every measured curve, the model at its fitted k, λ (and at the
+                sliders), cumulated share in %
+        Cracks  every crack origin with a position: ID, crack, ξ, ζ, σ, used in the fit (σ in the range),
+                the measured step (share of the used cracks with σ <= its σ, %) and the model there
+        Fit     k, λ, RMS and the notes per curve, with the settings of the comparison"""
+        method, grid = fit.method, self.grid
+        models = [(r, self.model(method, r.k, r.lam)) for r in fit.results if np.isfinite(r.k)]
+        curves = pd.DataFrame({"sigma": grid})
+        for result in fit.results:
+            curves[f"{result.curve.name}: measured (%)"] = result.curve.values * 100
+        for result, model in models:
+            curves[f"{result.curve.name}: model k = {result.k:.4g}, λ = {result.lam:.4g} (%)"] = model * 100
+        if sliders is not None:
+            curves[f"model sliders k = {sliders[0]:.4g}, λ = {sliders[1]:.4g} (%)"] = (
+                self.model(method, *sliders) * 100)
+
+        rows = []
+        for sample in self.samples:
+            if sample.stress is None or not sample.cracks:
+                continue
+            sigma = np.atleast_1d(np.asarray(sample.stress.evaluate(
+                [c.xi for c in sample.cracks], [c.zeta for c in sample.cracks]), dtype=np.float64))
+            rows += [{"ID": sample.id, "crack": c.label, "image": c.image, "xi": c.xi, "zeta": c.zeta, "sigma": s,
+                      "used": bool(self.sigma_min <= s <= self.sigma_top)} for c, s in zip(sample.cracks, sigma)]
+        cracks = pd.DataFrame(rows, columns=["ID", "crack", "image", "xi", "zeta", "sigma", "used"])
+        cracks = cracks.sort_values("sigma", kind="stable").reset_index(drop=True)
+        used = cracks["used"].to_numpy(dtype=bool)
+        step = np.full(len(cracks), np.nan)
+        step[used] = np.arange(1, used.sum() + 1) / max(used.sum(), 1) * 100
+        cracks["measured cumulated (%)"] = step
+        for result, model in models:
+            values = np.interp(cracks["sigma"], grid, model) * 100
+            cracks[f"model k = {result.k:.4g}, λ = {result.lam:.4g} (%)"] = np.where(used, values, np.nan)
+
+        summary = pd.DataFrame([{
+            "curve": r.curve.name, "k": r.k, "lambda": r.lam, "RMS (%)": r.rms * 100,
+            "at the edge of its range": ", ".join(r.at_limit), "not determined by the data": ", ".join(r.undetermined),
+            "pore stress": method, "weight": self.weight, "target": self.target,
+            "sigma_min": self.sigma_min, "sigma_top": self.sigma_top, "cracks used": int(used.sum()),
+            "cracks with a position": len(cracks)} for r in fit.results])
+        return {"Curves": curves, "Cracks": cracks, "Fit": summary}
+
     def _values(self, units: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Points in units of the free parameters (points, free) -> k, λ arrays (fixed ones filled in)."""
         columns = {p.name: np.array([p.from_unit(u) for u in units[:, k]]) for k, p in enumerate(self.free)}
         values = [columns.get(name, np.full(len(units), self.parameters[name].fixed)) for name in PARAMETERS]
         return values[0], values[1]
+
+
+def write_tables(path, tables: dict[str, pd.DataFrame], writer: pd.ExcelWriter | None = None) -> None:
+    """The sheets of Fitter.tables to an Excel file (or into an open writer, as further sheets)."""
+    if writer is None:
+        with pd.ExcelWriter(path, engine="openpyxl") as new:
+            write_tables(path, tables, new)
+        return
+    for name, table in tables.items():
+        table.to_excel(writer, sheet_name=name, index=False)
 
 
 def _refine(function, start: np.ndarray, lo: np.ndarray, hi: np.ndarray, size: float):

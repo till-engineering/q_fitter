@@ -75,7 +75,23 @@ data** (e.g. m when W = σ^n fits as well). Maths and limits: [FIT.md](FIT.md) (
   fitted again → Paretos of which ID and which pore determine n and m most.
 
 Every fit is the same code as the fit in the window. Writes `output/stability/` (Excel with sheets
-Summary, Runs, Influence IDs, Influence pores, Settings; PNGs).
+Summary, Runs, Influence IDs, Influence pores, Settings, and Curves, Cracks, Fit as below; PNGs).
+
+## Saved distributions
+
+"Save plots" writes, besides the PNGs of the IDs and `fit.png`, the two distributions that are compared
+(at the pore stress shown); `stability_main.py` writes the same for the fit of all data (`<name>_distribution_*.png`,
+sheets in its Excel):
+
+- `distribution_model.png`, `distribution_cracks.png`, `distribution_both.png`: the model alone, the
+  cracks alone, both together, same axes; left cumulated (what is fitted), right share per σ class
+  (`fit.bins` classes). At the fitted k, λ (the sliders: `fit.png`).
+- `fit_curves.xlsx`:
+  - **Curves**: on the comparison grid σ (`fit.points` from `sigma_min` to `sigma_top`) the measured
+    curve(s), the model F(σ) at the fitted k, λ and (window only) at the sliders, cumulated in %.
+  - **Cracks**: every crack origin (ID, crack, ξ, ζ, σ), whether it is in the compared σ range, the
+    measured step (share of the used cracks with σ ≤ its σ) and the model at its σ.
+  - **Fit**: k, λ, RMS, edge / not determined notes and the settings of the comparison.
 
 ## Input (drag the program outputs in)
 

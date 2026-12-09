@@ -57,6 +57,7 @@ REQUIRED = (                                    # keys read by the code (a missi
     *(f"weibull.{p}.{key}" for p in PARAMETERS for key in ("min", "max", "log", "start", "fixed")),
     "weibull.slider_steps",
     "fit.target", "fit.weight", "fit.sigma_min", "fit.sigma_max", "fit.points", "fit.scan", "fit.panel_height_px",
+    "fit.bins",
     "plot.top", "plot.numbered", "plot.red_top", "plot.picture_labels", "plot.pareto_min_px",
     "plot.pareto_min_share", "plot.max_height_ratio", "plot.min_height_px", "plot.picture_scale",
     "plot.picture_min_px", "plot.picture_margin", "plot.font_size", "plot.pi_factor",
@@ -99,6 +100,8 @@ def load_config() -> dict:
         raise ValueError("config.yaml fit: 0 < sigma_min < sigma_max needed")
     if int(fit["points"]) < 3 or int(fit["scan"]) < 3:
         raise ValueError("config.yaml fit: points and scan at least 3")
+    if int(fit["bins"]) < 1:
+        raise ValueError("config.yaml fit: bins at least 1")
     config["parameters"] = load_parameters(config["weibull"])
     if int(config["weibull"]["slider_steps"]) < 10:
         raise ValueError("config.yaml weibull.slider_steps: at least 10")

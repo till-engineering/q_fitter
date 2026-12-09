@@ -83,6 +83,8 @@ fit:                                # fit of k, λ to measured crack curves (FIT
   points: 101                       # evenly spaced stresses in [sigma_min, sigma_max] at which model and curve are compared
   scan: 41                          # coarse scan of the fit: points per free parameter over its range (then refined)
   panel_height_px: 300              # height of the fit panel in the window
+  bins: 50                          # σ classes in [sigma_min, sigma_top] of the distribution PNGs (Save plots,
+                                    # stability_main.py): share of the cracks / of the model per class (display only)
   curves:                           # the measured curves: formula in x (or sigma), as from the Excel trend line;
                                     # allowed: ^ or ² ³ for powers, x3 for x^3, 3x for 3*x, decimal comma,
                                     # NumPy functions (exp, log, sqrt, ...); every curve gets its own k, λ
@@ -91,6 +93,7 @@ fit:                                # fit of k, λ to measured crack curves (FIT
 
 output:                             # button "Save plots": the plots as shown (current k, λ and pore stress)
   plots_dir: output/plots           # per save a folder k<k>_lambda<λ>_<pore stress>: <ID>.png of every ID + fit.png
+                                    # + fit_curves.xlsx (the compared distributions: measured and model over σ)
   dpi: 200                          # resolution of the PNGs (100 = as large as on the screen)
 
 geometry:                           # geometry check, standalone: .venv\Scripts\python geometry_main.py (GEOMETRIE.md)

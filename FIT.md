@@ -129,6 +129,8 @@ Pore sie bestimmen, die Einflussanalyse dort (Pareto-Plots).
 - rechts: RMS über $(n, m)$ als Karte (ein freier Parameter: Linie), gefittete Punkte, Reglerstellung
   als Kreuz
 - „→ fit“ setzt die Regler auf das gefittete $(n, m)$ der gewählten Kurve
+- „Save plots“ schreibt neben `fit.png` die beiden verglichenen Verteilungen als `fit_curves.xlsx`
+  (Blätter Curves, Cracks, Fit; `stability_main.py` hängt dieselben Blätter an seine Excel an)
 
 ## Grenzen
 

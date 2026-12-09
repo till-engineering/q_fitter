@@ -47,7 +47,7 @@ def make_samples(seed: int = 3, ids: int = 5, sections: int = 2, pores: int = 30
 def make_config(target: str = "cracks", k_fixed=None, lam_fixed=None, curves=None, weight: str = "none") -> dict:
     return {
         "fit": {"target": target, "weight": weight, "sigma_min": 0.5, "sigma_max": 1.0, "points": 101,
-                "scan": 25, "curves": curves or []},
+                "scan": 25, "bins": 10, "curves": curves or []},
         "parameters": {"k": Parameter("k", 0.5, 60.0, False, 10.0, k_fixed),
                        "lambda": Parameter("lambda", 0.05, 20.0, True, 1.0, lam_fixed)},
     }

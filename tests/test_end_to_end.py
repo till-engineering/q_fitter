@@ -123,7 +123,7 @@ def test_stability_main(project, weight, mode, unit):
     folder = project["root"] / "output/stability"
     name = f"stability_{mode}_{unit}_run_weight-{weight}"
     sheets = pd.read_excel(folder / f"{name}.xlsx", sheet_name=None)
-    assert set(sheets) == {"Summary", "Runs", "Influence IDs", "Influence pores", "Settings"}
+    assert set(sheets) == {"Summary", "Runs", "Influence IDs", "Influence pores", "Settings", "Curves", "Cracks", "Fit"}
     assert len(sheets["Runs"]) == 4
     assert sheets["Summary"]["fits"].tolist() == [4, 4]         # every run counted for its curve
     assert sheets["Summary"]["std"].notna().all()
@@ -131,6 +131,8 @@ def test_stability_main(project, weight, mode, unit):
     assert len(sheets["Influence pores"]) == 8
     assert (folder / f"{name}.png").stat().st_size > 0
     assert list(folder.glob(f"{name}_influence_*.png"))
+    for kind in ("model", "cracks", "both"):
+        assert (folder / f"{name}_distribution_{kind}.png").stat().st_size > 0
 
 
 def test_stability_only_influence(project):
@@ -174,7 +176,19 @@ def test_window_and_save(project, qt_app):
     window._save()
     folders = list((project["root"] / "output/plots").iterdir())
     assert len(folders) == 1
-    assert sorted(p.stem for p in folders[0].glob("*.png")) == sorted(project["info"]["ids"] + ["fit"])
+    distributions = [f"distribution_{kind}" for kind in ("model", "cracks", "both")]
+    assert sorted(p.stem for p in folders[0].glob("*.png")) == sorted(project["info"]["ids"] + ["fit"] + distributions)
+    sheets = pd.read_excel(folders[0] / "fit_curves.xlsx", sheet_name=None)
+    assert set(sheets) == {"Curves", "Cracks", "Fit"}
+    curves, cracks = sheets["Curves"], sheets["Cracks"]
+    assert len(curves) == len(window.fitter.grid) and curves.shape[1] == 4   # σ, measured, fitted, sliders
+    assert np.allclose(curves.iloc[:, 1] / 100, window.fitter.curves[0].values)
+    used = cracks[cracks["used"]]
+    assert len(used) == len(window.fitter.crack_sigma)
+    assert used["measured cumulated (%)"].iloc[-1] == pytest.approx(100)
+    (saved,) = window.fitter.fit(window.method.currentData()).results      # the method shown when saved
+    assert sheets["Fit"]["k"].iloc[0] == pytest.approx(saved.k)
+    assert sheets["Fit"]["pore stress"].iloc[0] == window.method.currentData()
     window.close()
 
 
