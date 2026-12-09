@@ -189,6 +189,12 @@ def test_window_and_save(project, qt_app):
     (saved,) = window.fitter.fit(window.method.currentData()).results      # the method shown when saved
     assert sheets["Fit"]["k"].iloc[0] == pytest.approx(saved.k)
     assert sheets["Fit"]["pore stress"].iloc[0] == window.method.currentData()
+    for path in folders[0].iterdir():                          # again, with "without IDs" checked
+        path.unlink()
+    window.without_ids.setChecked(True)
+    window._save()
+    assert sorted(p.stem for p in folders[0].glob("*.png")) == sorted(["fit"] + distributions)
+    assert (folders[0] / "fit_curves.xlsx").is_file()
     window.close()
 
 

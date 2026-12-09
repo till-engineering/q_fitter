@@ -81,7 +81,8 @@ Summary, Runs, Influence IDs, Influence pores, Settings, and Curves, Cracks, Fit
 
 "Save plots" writes, besides the PNGs of the IDs and `fit.png`, the two distributions that are compared
 (at the pore stress shown); `stability_main.py` writes the same for the fit of all data (`<name>_distribution_*.png`,
-sheets in its Excel):
+sheets in its Excel). With "without IDs" checked next to the button, "Save plots" skips the PNGs of the
+IDs (sections) and writes only `fit.png` and the files below:
 
 - `distribution_model.png`, `distribution_cracks.png`, `distribution_both.png`: the model alone, the
   cracks alone, both together, same axes; left cumulated (what is fitted), right share per σ class

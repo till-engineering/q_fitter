@@ -14,9 +14,9 @@ import matplotlib
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 from PySide6.QtCore import QPoint, Qt, QTimer
-from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QDoubleSpinBox, QHBoxLayout, QLabel,
-                               QMainWindow, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSlider, QVBoxLayout,
-                               QWidget)
+from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout,
+                               QLabel, QMainWindow, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSlider,
+                               QVBoxLayout, QWidget)
 
 from .config import METHODS, RUN, Parameter, resolve
 from .distplot import save_distributions
@@ -190,6 +190,9 @@ class Window(QMainWindow):
         self.save_button = QPushButton("Save plots")
         self.save_button.setToolTip("All plots as shown (current k, λ and pore stress) as PNG to "
                                     f"{config['output']['plots_dir']} (config.yaml output)")
+        self.without_ids = QCheckBox("without IDs")
+        self.without_ids.setToolTip("Save plots without the plots of the IDs (sections): only fit.png, "
+                                    "fit_curves.xlsx and the distribution PNGs")
 
         bar = QHBoxLayout()
         for control in self.controls.values():
@@ -206,6 +209,7 @@ class Window(QMainWindow):
         bar.addWidget(self.to_fit)
         bar.addSpacing(16)
         bar.addWidget(self.save_button)
+        bar.addWidget(self.without_ids)
         top = QWidget()
         top.setLayout(bar)
 
@@ -289,28 +293,33 @@ class Window(QMainWindow):
         """Every plot at the current k, λ and pore stress to <plots_dir>/k<k>_lambda<λ>_<method>/: <ID>.png
         per ID, fit.png, fit_curves.xlsx (the compared distributions, Fitter.tables) and
         distribution_model / _cracks / _both.png (distplot; at the fitted k, λ) and distribution_sliders.png
-        (at the current k, λ) if there are curves."""
+        (at the current k, λ) if there are curves. "without IDs" checked: no <ID>.png."""
         (k, lam), method = self.parameters, self.method.currentData()
         folder = resolve(self.output["plots_dir"]) / f"k{k:.4g}_lambda{lam:.4g}_{method}"
         dpi = float(self.output["dpi"])
+        with_ids = not self.without_ids.isChecked()
         self._fit_heights()
         QApplication.setOverrideCursor(Qt.WaitCursor)
+        written = 0
         try:
             folder.mkdir(parents=True, exist_ok=True)
-            for sample, canvas in zip(self.samples, self.canvases):
-                canvas.save(folder / f"{sample.id}.png", k, lam, method, dpi)
+            if with_ids:
+                for sample, canvas in zip(self.samples, self.canvases):
+                    canvas.save(folder / f"{sample.id}.png", k, lam, method, dpi)
+                    written += 1
             if self.fitter.curves:
                 fit = self._fit()
                 self.fit_canvas.save(folder / "fit.png", fit, k, lam, self.curve.currentIndex(), dpi)
                 write_tables(folder / "fit_curves.xlsx", self.fitter.tables(fit, (k, lam)))
-                save_distributions(self.fitter, fit, self.bins, lambda kind: folder / f"distribution_{kind}.png", dpi,
-                                   (k, lam))
+                written += 1 + len(save_distributions(self.fitter, fit, self.bins,
+                                                      lambda kind: folder / f"distribution_{kind}.png", dpi, (k, lam)))
         except OSError as error:
             QApplication.restoreOverrideCursor()
             QMessageBox.warning(self, "Save plots", f"could not write to {folder}:\n{error}")
             return
         QApplication.restoreOverrideCursor()
-        QMessageBox.information(self, "Save plots", f"{len(self.canvases)} plots written to\n{folder}")
+        QMessageBox.information(self, "Save plots", f"{written} plots written to\n{folder}"
+                                + ("" if with_ids else " (without the IDs)"))
 
     def _fit_heights(self) -> None:
         """Plot heights from the width of the plots and the visible height (checked before every
